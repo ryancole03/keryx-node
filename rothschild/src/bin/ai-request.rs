@@ -96,18 +96,30 @@ async fn main() -> Result<()> {
                 return Err(input_error("prompt is too long for an AiRequest payload"));
             }
             let required = reward.checked_add(priority_fee).ok_or_else(|| input_error("reward plus fee overflows"))?;
-            let (outpoint, entry) = rpc
+            let mut available = rpc
                 .get_utxos_by_addresses(vec![address.clone()])
                 .await?
                 .into_iter()
                 .filter(|item| is_mature(&item.utxo_entry, dag.virtual_daa_score))
                 .map(|item| (TransactionOutpoint::from(item.outpoint), UtxoEntry::from(item.utxo_entry)))
-                .filter(|(_, entry)| entry.amount > required)
-                .max_by_key(|(_, entry)| entry.amount)
-                .ok_or_else(|| input_error("no single mature requester UTXO covers reward plus fee"))?;
+                .collect::<Vec<_>>();
+            available.sort_unstable_by_key(|(_, entry)| std::cmp::Reverse(entry.amount));
+            let mut selected = Vec::new();
+            let mut total = 0u64;
+            for utxo in available {
+                total = total.checked_add(utxo.1.amount).ok_or_else(|| input_error("selected UTXO value overflows"))?;
+                selected.push(utxo);
+                if total > required {
+                    break;
+                }
+            }
+            if total <= required {
+                return Err(input_error("mature requester UTXOs do not cover reward plus fee"));
+            }
+            let (outpoints, entries): (Vec<_>, Vec<_>) = selected.into_iter().unzip();
 
             let outputs = vec![
-                TransactionOutput::new(entry.amount - required, pay_to_address_script(&address)),
+                TransactionOutput::new(total - required, pay_to_address_script(&address)),
                 TransactionOutput::new(
                     reward,
                     ScriptPublicKey::from_vec(0, build_ai_request_state_script(&AiRequestState { requester_pubkey: pubkey })),
@@ -116,14 +128,14 @@ async fn main() -> Result<()> {
             signed_transaction(
                 Transaction::new_non_finalized(
                     TX_VERSION,
-                    vec![TransactionInput::new(outpoint, vec![], 0, 1)],
+                    outpoints.into_iter().map(|outpoint| TransactionInput::new(outpoint, vec![], 0, 1)).collect(),
                     outputs,
                     0,
                     SUBNETWORK_ID_AI_REQUEST,
                     0,
                     payload,
                 ),
-                entry,
+                entries,
                 key,
             )
         }
@@ -144,7 +156,7 @@ async fn main() -> Result<()> {
                     0,
                     vec![],
                 ),
-                entry,
+                vec![entry],
                 key,
             );
             tx.inputs[0].signature_script.push(0x51); // OP_TRUE selects the requester refund branch.
@@ -160,8 +172,8 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-fn signed_transaction(tx: Transaction, entry: UtxoEntry, key: Keypair) -> Transaction {
-    let signable = MutableTransaction::with_entries(tx, vec![entry]);
+fn signed_transaction(tx: Transaction, entries: Vec<UtxoEntry>, key: Keypair) -> Transaction {
+    let signable = MutableTransaction::with_entries(tx, entries);
     let mass = MassCalculator::new_with_consensus_params(&DEVNET_PARAMS)
         .calc_contextual_masses(&signable.as_verifiable())
         .expect("one nonzero input and output")
