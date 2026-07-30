@@ -6,7 +6,7 @@ use crate::{
             AiRequestEscrowBelowInferenceReward, AiRequestFeeBelowInferenceReward,
             AiRequestInferenceRewardBelowMinimum, AiRequestInvalidEscrowScript,
             AiRequestMissingEscrowOutput, AiRequestPriorityFeeBelowMinimum,
-            AiResponseModelCapMissing, BadAcceptedIDMerkleRoot, BadCoinbaseTransaction, BadUTXOCommitment,
+            AiResponseModelCapMissing, AiStateTransitionInvalid, BadAcceptedIDMerkleRoot, BadCoinbaseTransaction, BadUTXOCommitment,
             InvalidTransactionsInUtxoContext, WrongHeaderPruningPoint,
         },
     },
@@ -32,7 +32,7 @@ use crate::model::stores::pom_tier::PomTierStoreReader;
 use crate::model::stores::selected_chain::SelectedChainStoreReader;
 use crate::model::stores::windowed_production_prefix::WindowedProductionPrefixStoreReader;
 use keryx_consensus_core::coin_age::eff_balance_from_buckets;
-use keryx_consensus_core::config::params::{INFERENCE_REWARD_MINIMUMS_V2_H4, TIER_REWARD_BPS_DIVISOR, ratio_reward_bps, ratio_reward_bps_v2, tier_reward_bps};
+use keryx_consensus_core::config::params::{DEVNET_POM_TIERS, INFERENCE_REWARD_MINIMUMS_V2_H4, TIER_REWARD_BPS_DIVISOR, ratio_reward_bps, ratio_reward_bps_v2, tier_reward_bps};
 use keryx_database::prelude::StoreResultExt;
 use keryx_consensus_core::{
     BlockHashMap, BlockHashSet, ChainPath, HashMapCustomHasher,
@@ -50,7 +50,11 @@ use keryx_consensus_core::{
 };
 use keryx_core::{debug, info, trace, warn};
 use keryx_hashes::Hash;
-use keryx_inference::{AiRequestPayload, AiResponsePayload, INFERENCE_REWARD_TOKEN_STEP, parse_ai_caps};
+use keryx_inference::{
+    AiClaimPayload, AiLeaseState, AiRequestPayload, AiResponsePayload, AI_LEASE_BLOCKS, AI_REQUEST_TIMEOUT_BLOCKS,
+    INFERENCE_REWARD_TOKEN_STEP, build_ai_lease_state_script, parse_ai_caps,
+    parse_ai_lease_state_script, parse_ai_request_state_script,
+};
 use keryx_muhash::MuHash;
 use keryx_txscript::script_class::ScriptClass;
 use keryx_utils::refs::Refs;
@@ -410,8 +414,15 @@ impl VirtualStateProcessor {
             } else {
                 self.inference_reward_minimums
             };
-            check_ai_request_inference_rewards(&txs, &validated_transactions, minimums)?;
+            check_ai_request_inference_rewards(
+                &txs,
+                &validated_transactions,
+                minimums,
+                self.image_claims_enabled,
+            )?;
         }
+
+        check_ai_state_transitions(&validated_transactions, header.daa_score, self.image_claims_enabled)?;
 
         Ok(())
     }
@@ -1347,6 +1358,7 @@ fn check_ai_request_inference_rewards(
     txs: &[Transaction],
     validated: &[(keryx_consensus_core::tx::ValidatedTransaction<'_>, u32)],
     minimums: &[([u8; 32], u64)],
+    image_claims_enabled: bool,
 ) -> BlockProcessResult<()> {
     let fee_map: std::collections::HashMap<TransactionId, u64> =
         validated.iter().map(|(vt, _)| (vt.id(), vt.calculated_fee)).collect();
@@ -1384,12 +1396,16 @@ fn check_ai_request_inference_rewards(
                     return Err(AiRequestFeeBelowInferenceReward(tx.id(), calculated_fee, req.priority_fee));
                 }
             }
-            // Validate escrow output[1]: CSV P2PK script with value >= inference_reward.
+            // Devnet image requests use a claimable/refundable state output. All official-network
+            // and legacy requests retain the existing CSV-P2PK escrow rule.
             if tx.outputs.len() < 2 {
                 return Err(AiRequestMissingEscrowOutput(tx.id()));
             }
             let escrow_out = &tx.outputs[1];
-            if !ScriptClass::is_csv_pay_to_pubkey(escrow_out.script_public_key.script()) {
+            let is_image_request_state = image_claims_enabled
+                && DEVNET_POM_TIERS.iter().any(|tier| tier.model_id == req.model_id)
+                && parse_ai_request_state_script(escrow_out.script_public_key.script()).is_some();
+            if !is_image_request_state && !ScriptClass::is_csv_pay_to_pubkey(escrow_out.script_public_key.script()) {
                 return Err(AiRequestInvalidEscrowScript(tx.id()));
             }
             if escrow_out.value < req.inference_reward {
@@ -1398,6 +1414,184 @@ fn check_ai_request_inference_rewards(
         }
     }
     Ok(())
+}
+
+fn check_ai_state_transitions(
+    validated: &[(ValidatedTransaction<'_>, u32)],
+    pov_daa_score: u64,
+    image_claims_enabled: bool,
+) -> BlockProcessResult<()> {
+    if !image_claims_enabled {
+        if let Some((validated_tx, _)) = validated.iter().find(|(validated_tx, _)| validated_tx.tx.is_ai_claim()) {
+            return Err(AiStateTransitionInvalid(validated_tx.tx.id(), "image claims are disabled on this network"));
+        }
+        return Ok(());
+    }
+
+    for (validated_tx, _) in validated {
+        let tx = validated_tx.tx;
+        let request_outputs = tx
+            .outputs
+            .iter()
+            .filter(|output| parse_ai_request_state_script(output.script_public_key.script()).is_some())
+            .count();
+        let lease_outputs = tx
+            .outputs
+            .iter()
+            .filter(|output| parse_ai_lease_state_script(output.script_public_key.script()).is_some())
+            .count();
+
+        if request_outputs > 0 && (!tx.is_ai_request() || request_outputs != 1 || tx.outputs.get(1).is_none_or(|output| parse_ai_request_state_script(output.script_public_key.script()).is_none())) {
+            return Err(AiStateTransitionInvalid(tx.id(), "request state must be the sole state at output[1]"));
+        }
+        if lease_outputs > 0 && (!tx.is_ai_claim() || lease_outputs != 1) {
+            return Err(AiStateTransitionInvalid(tx.id(), "lease state may only be created by one claim output"));
+        }
+
+        let mut state_input = None;
+        for (index, entry) in validated_tx.entries.iter().enumerate() {
+            let request_state = parse_ai_request_state_script(entry.script_public_key.script());
+            let lease_state = parse_ai_lease_state_script(entry.script_public_key.script());
+            if request_state.is_some() || lease_state.is_some() {
+                if state_input.replace((index, entry, request_state, lease_state)).is_some() {
+                    return Err(AiStateTransitionInvalid(tx.id(), "multiple AI state inputs"));
+                }
+            }
+        }
+
+        let Some((input_index, spent_entry, request_state, lease_state)) = state_input else {
+            if tx.is_ai_claim() {
+                return Err(AiStateTransitionInvalid(tx.id(), "claim does not spend AI state"));
+            }
+            continue;
+        };
+        let input = &tx.inputs[input_index];
+
+        if tx.is_ai_claim() {
+            let claim = AiClaimPayload::deserialize(&tx.payload)
+                .ok_or(AiStateTransitionInvalid(tx.id(), "malformed claim payload"))?;
+            if !verify_ai_claim_signature(&claim, &input.previous_outpoint) {
+                return Err(AiStateTransitionInvalid(tx.id(), "invalid claimant signature"));
+            }
+
+            let (request_txid, requester_pubkey, terminal_daa_score, expected_selector) =
+                if let Some(state) = request_state {
+                    if input.previous_outpoint.index != 1
+                        || input.previous_outpoint.transaction_id.as_bytes() != claim.request_txid
+                    {
+                        return Err(AiStateTransitionInvalid(tx.id(), "claim request id does not match spent request state"));
+                    }
+                    let max_terminal_daa_score = spent_entry.block_daa_score.saturating_add(AI_REQUEST_TIMEOUT_BLOCKS);
+                    let claimed_terminal_daa_score = tx
+                        .outputs
+                        .iter()
+                        .find_map(|output| parse_ai_lease_state_script(output.script_public_key.script()))
+                        .map(|state| state.terminal_daa_score)
+                        .ok_or(AiStateTransitionInvalid(tx.id(), "claim must create an AI lease state"))?;
+                    if claimed_terminal_daa_score > max_terminal_daa_score
+                        || claimed_terminal_daa_score.saturating_add(AI_LEASE_BLOCKS) < max_terminal_daa_score
+                    {
+                        return Err(AiStateTransitionInvalid(tx.id(), "claim terminal deadline exceeds allowed DAA skew"));
+                    }
+                    (
+                        claim.request_txid,
+                        state.requester_pubkey,
+                        claimed_terminal_daa_score,
+                        &[0x00][..],
+                    )
+                } else {
+                    let state = lease_state.unwrap();
+                    if state.request_txid != claim.request_txid {
+                        return Err(AiStateTransitionInvalid(tx.id(), "reassignment request id changed"));
+                    }
+                    (
+                        state.request_txid,
+                        state.requester_pubkey,
+                        state.terminal_daa_score,
+                        &[0x51, 0x00][..],
+                    )
+                };
+
+            if pov_daa_score >= terminal_daa_score {
+                return Err(AiStateTransitionInvalid(tx.id(), "claim after terminal refund deadline"));
+            }
+            if input.signature_script.as_slice() != expected_selector {
+                return Err(AiStateTransitionInvalid(tx.id(), "wrong claim script branch"));
+            }
+
+            let expected_state = AiLeaseState {
+                request_txid,
+                requester_pubkey,
+                terminal_daa_score,
+                claimant_pubkey: claim.claimant_pubkey,
+            };
+            let expected_script = build_ai_lease_state_script(&expected_state);
+            if !tx.outputs.iter().any(|output| {
+                output.value == spent_entry.amount && output.script_public_key.script() == expected_script
+            }) {
+                return Err(AiStateTransitionInvalid(tx.id(), "claim must preserve escrow in the exact lease state"));
+            }
+            continue;
+        }
+
+        if let Some(state) = lease_state {
+            if tx.is_ai_response() {
+                let response = AiResponsePayload::deserialize(&tx.payload)
+                    .ok_or(AiStateTransitionInvalid(tx.id(), "malformed response payload"))?;
+                if response.request_hash != state.request_txid {
+                    return Err(AiStateTransitionInvalid(tx.id(), "response request id does not match lease"));
+                }
+                if pov_daa_score >= state.terminal_daa_score {
+                    return Err(AiStateTransitionInvalid(tx.id(), "response after terminal refund deadline"));
+                }
+                if !input.signature_script.ends_with(&[0x51]) {
+                    return Err(AiStateTransitionInvalid(tx.id(), "response did not select claimant branch"));
+                }
+            } else {
+                if pov_daa_score < state.terminal_daa_score {
+                    return Err(AiStateTransitionInvalid(tx.id(), "lease refund before terminal deadline"));
+                }
+                if !input.signature_script.ends_with(&[0x00, 0x00]) {
+                    return Err(AiStateTransitionInvalid(tx.id(), "lease refund did not select requester branch"));
+                }
+            }
+        } else {
+            let terminal_daa_score = spent_entry.block_daa_score.saturating_add(AI_REQUEST_TIMEOUT_BLOCKS);
+            if tx.is_ai_response() || pov_daa_score < terminal_daa_score {
+                return Err(AiStateTransitionInvalid(tx.id(), "request state may only refund after its deadline"));
+            }
+            if !input.signature_script.ends_with(&[0x51]) {
+                return Err(AiStateTransitionInvalid(tx.id(), "request refund did not select requester branch"));
+            }
+        }
+
+        if request_outputs != 0 || lease_outputs != 0 {
+            return Err(AiStateTransitionInvalid(tx.id(), "terminal spend recreated AI state"));
+        }
+    }
+    Ok(())
+}
+
+fn verify_ai_claim_signature(claim: &AiClaimPayload, outpoint: &keryx_consensus_core::tx::TransactionOutpoint) -> bool {
+    let digest = blake2b_simd::Params::new()
+        .hash_length(32)
+        .to_state()
+        .update(b"KERYX_AI_CLAIM_V1")
+        .update(&claim.request_txid)
+        .update(&outpoint.transaction_id.as_bytes())
+        .update(&outpoint.index.to_le_bytes())
+        .update(&claim.claimant_pubkey)
+        .finalize();
+    let Ok(message) = secp256k1::Message::from_digest_slice(digest.as_bytes()) else {
+        return false;
+    };
+    let Ok(pubkey) = secp256k1::XOnlyPublicKey::from_slice(&claim.claimant_pubkey) else {
+        return false;
+    };
+    let Ok(signature) = secp256k1::schnorr::Signature::from_slice(&claim.signature) else {
+        return false;
+    };
+    secp256k1::Secp256k1::verification_only().verify_schnorr(&signature, &message, &pubkey).is_ok()
 }
 
 /// Rejects the block if any `AiResponse` tx uses a model_id not declared in the coinbase
@@ -1479,7 +1673,10 @@ fn check_ai_response_model_caps(txs: &[Transaction]) -> BlockProcessResult<()> {
 #[cfg(test)]
 mod tests {
     use itertools::Itertools;
-    use keryx_consensus_core::subnets;
+    use keryx_consensus_core::{
+        subnets,
+        tx::{TransactionInput, TransactionOutpoint, TransactionOutput, UtxoEntry},
+    };
 
     use super::*;
 
@@ -1522,6 +1719,183 @@ mod tests {
     fn make_ai_response_orphan(request_hash: [u8; 32]) -> Transaction {
         let resp = AiResponsePayload::new(request_hash, 1000, dummy_cid(), 128);
         Transaction::new(0, vec![], vec![], 0, subnets::SUBNETWORK_ID_AI_RESPONSE, 0, resp.serialize())
+    }
+
+    fn script_public_key(script: Vec<u8>) -> ScriptPublicKey {
+        ScriptPublicKey::new(0, script.into())
+    }
+
+    fn sign_claim(request_txid: [u8; 32], outpoint: TransactionOutpoint, secret_byte: u8) -> AiClaimPayload {
+        let keypair = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &[secret_byte; 32]).unwrap();
+        let claimant_pubkey = secp256k1::XOnlyPublicKey::from_keypair(&keypair).0.serialize();
+        let digest = blake2b_simd::Params::new()
+            .hash_length(32)
+            .to_state()
+            .update(b"KERYX_AI_CLAIM_V1")
+            .update(&request_txid)
+            .update(&outpoint.transaction_id.as_bytes())
+            .update(&outpoint.index.to_le_bytes())
+            .update(&claimant_pubkey)
+            .finalize();
+        let message = secp256k1::Message::from_digest_slice(digest.as_bytes()).unwrap();
+        let signature = secp256k1::SECP256K1.sign_schnorr_no_aux_rand(&message, &keypair);
+        let mut signature_bytes = [0u8; 64];
+        signature_bytes.copy_from_slice(signature.as_ref());
+        AiClaimPayload::new(request_txid, claimant_pubkey, signature_bytes)
+    }
+
+    fn validated<'a>(tx: &'a Transaction, entry: UtxoEntry) -> (ValidatedTransaction<'a>, u32) {
+        (ValidatedTransaction { tx, entries: vec![entry], calculated_fee: 0 }, 0)
+    }
+
+    #[test]
+    fn ai_state_claim_is_bound_to_one_request_outpoint() {
+        let request_txid = [3u8; 32];
+        let outpoint = TransactionOutpoint::new(Hash::from_bytes(request_txid), 1);
+        let requester_pubkey = [4u8; 32];
+        let request_script = keryx_inference::build_ai_request_state_script(&keryx_inference::AiRequestState { requester_pubkey });
+        let request_entry = UtxoEntry::new(1_000_000, script_public_key(request_script), 100, false);
+        let claim = sign_claim(request_txid, outpoint, 5);
+        let lease = AiLeaseState {
+            request_txid,
+            requester_pubkey,
+            terminal_daa_score: 100 + AI_REQUEST_TIMEOUT_BLOCKS,
+            claimant_pubkey: claim.claimant_pubkey,
+        };
+        let claim_tx = Transaction::new(
+            0,
+            vec![TransactionInput::new(outpoint, vec![0x00], u64::MAX, 0)],
+            vec![TransactionOutput::new(1_000_000, script_public_key(build_ai_lease_state_script(&lease)))],
+            0,
+            subnets::SUBNETWORK_ID_AI_CLAIM,
+            0,
+            claim.serialize(),
+        );
+
+        assert!(check_ai_state_transitions(&[validated(&claim_tx, request_entry.clone())], 200, true).is_ok());
+        assert!(check_ai_state_transitions(&[validated(&claim_tx, request_entry.clone())], 200, false).is_err());
+
+        let other_outpoint = TransactionOutpoint::new(Hash::from_bytes([9u8; 32]), 1);
+        let forged_tx = Transaction::new(
+            0,
+            vec![TransactionInput::new(other_outpoint, vec![0x00], u64::MAX, 0)],
+            claim_tx.outputs.clone(),
+            0,
+            subnets::SUBNETWORK_ID_AI_CLAIM,
+            0,
+            claim.serialize(),
+        );
+        assert!(check_ai_state_transitions(&[validated(&forged_tx, request_entry.clone())], 200, true).is_err());
+
+        let two_state_tx = Transaction::new(
+            0,
+            vec![
+                TransactionInput::new(outpoint, vec![0x00], u64::MAX, 0),
+                TransactionInput::new(outpoint, vec![0x00], u64::MAX, 0),
+            ],
+            claim_tx.outputs.clone(),
+            0,
+            subnets::SUBNETWORK_ID_AI_CLAIM,
+            0,
+            claim.serialize(),
+        );
+        let two_state = ValidatedTransaction {
+            tx: &two_state_tx,
+            entries: vec![request_entry.clone(), request_entry],
+            calculated_fee: 0,
+        };
+        assert!(check_ai_state_transitions(&[(two_state, 0)], 200, true).is_err());
+    }
+
+    #[test]
+    fn ai_lease_enforces_payout_and_refund_deadlines() {
+        let request_txid = [7u8; 32];
+        let lease = AiLeaseState {
+            request_txid,
+            requester_pubkey: [8u8; 32],
+            terminal_daa_score: 1_100,
+            claimant_pubkey: [9u8; 32],
+        };
+        let lease_entry = UtxoEntry::new(
+            1_000_000,
+            script_public_key(build_ai_lease_state_script(&lease)),
+            200,
+            false,
+        );
+        let outpoint = TransactionOutpoint::new(Hash::from_bytes([6u8; 32]), 0);
+        let response = AiResponsePayload::new(request_txid, 1_100, dummy_cid(), 128);
+        let response_tx = Transaction::new(
+            0,
+            vec![TransactionInput::new(outpoint, vec![0x51], u64::MAX, 0)],
+            vec![],
+            0,
+            subnets::SUBNETWORK_ID_AI_RESPONSE,
+            0,
+            response.serialize(),
+        );
+
+        assert!(check_ai_state_transitions(&[validated(&response_tx, lease_entry.clone())], 1_099, true).is_ok());
+        assert!(check_ai_state_transitions(&[validated(&response_tx, lease_entry.clone())], 1_100, true).is_err());
+
+        let refund_tx = Transaction::new(
+            0,
+            vec![TransactionInput::new(outpoint, vec![0x00, 0x00], u64::MAX, 0)],
+            vec![],
+            0,
+            subnets::SUBNETWORK_ID_NATIVE,
+            0,
+            vec![],
+        );
+        assert!(check_ai_state_transitions(&[validated(&refund_tx, lease_entry.clone())], 1_099, true).is_err());
+        assert!(check_ai_state_transitions(&[validated(&refund_tx, lease_entry)], 1_100, true).is_ok());
+    }
+
+    #[test]
+    fn ai_lease_reassignment_preserves_request_state() {
+        let request_txid = [7u8; 32];
+        let spent_lease = AiLeaseState {
+            request_txid,
+            requester_pubkey: [8u8; 32],
+            terminal_daa_score: 1_100,
+            claimant_pubkey: [9u8; 32],
+        };
+        let spent_entry = UtxoEntry::new(
+            1_000_000,
+            script_public_key(build_ai_lease_state_script(&spent_lease)),
+            200,
+            false,
+        );
+        let outpoint = TransactionOutpoint::new(Hash::from_bytes([6u8; 32]), 0);
+        let claim = sign_claim(request_txid, outpoint, 10);
+        let reassigned_lease = AiLeaseState { claimant_pubkey: claim.claimant_pubkey, ..spent_lease };
+        let reassignment = Transaction::new(
+            0,
+            vec![TransactionInput::new(outpoint, vec![0x51, 0x00], 100, 0)],
+            vec![TransactionOutput::new(
+                1_000_000,
+                script_public_key(build_ai_lease_state_script(&reassigned_lease)),
+            )],
+            0,
+            subnets::SUBNETWORK_ID_AI_CLAIM,
+            0,
+            claim.serialize(),
+        );
+        assert!(check_ai_state_transitions(&[validated(&reassignment, spent_entry.clone())], 300, true).is_ok());
+
+        let changed_deadline = AiLeaseState { terminal_daa_score: 1_101, ..reassigned_lease };
+        let invalid = Transaction::new(
+            0,
+            reassignment.inputs.clone(),
+            vec![TransactionOutput::new(
+                1_000_000,
+                script_public_key(build_ai_lease_state_script(&changed_deadline)),
+            )],
+            0,
+            subnets::SUBNETWORK_ID_AI_CLAIM,
+            0,
+            claim.serialize(),
+        );
+        assert!(check_ai_state_transitions(&[validated(&invalid, spent_entry)], 300, true).is_err());
     }
 
     // ── check_ai_response_model_caps ─────────────────────────────────────────

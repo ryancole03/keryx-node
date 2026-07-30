@@ -245,14 +245,19 @@ fn map_script_err(script_err: TxScriptError, input: &TransactionInput) -> TxRule
 #[cfg(test)]
 mod tests {
     use super::super::errors::TxRuleError;
-    use super::CHECK_SCRIPTS_PARALLELISM_THRESHOLD;
+    use super::{CHECK_SCRIPTS_PARALLELISM_THRESHOLD, TxValidationFlags};
     use core::str::FromStr;
     use itertools::Itertools;
     use keryx_consensus_core::sign::sign;
-    use keryx_consensus_core::subnets::SubnetworkId;
+    use keryx_consensus_core::constants::TX_VERSION;
+    use keryx_consensus_core::subnets::{SubnetworkId, SUBNETWORK_ID_NATIVE};
     use keryx_consensus_core::tx::{MutableTransaction, PopulatedTransaction, ScriptVec, TransactionId, UtxoEntry};
     use keryx_consensus_core::tx::{ScriptPublicKey, Transaction, TransactionInput, TransactionOutpoint, TransactionOutput};
     use keryx_txscript_errors::TxScriptError;
+    use keryx_inference::{
+        build_ai_lease_state_script, build_ai_request_state_script, AiLeaseState, AiRequestState, AI_LEASE_BLOCKS,
+        AI_REQUEST_TIMEOUT_BLOCKS,
+    };
     use secp256k1::Secp256k1;
     use smallvec::SmallVec;
     use std::iter::once;
@@ -838,5 +843,108 @@ mod tests {
         let signed_tx = sign(MutableTransaction::with_entries(unsigned_tx, entries), schnorr_key);
         let populated_tx = signed_tx.as_verifiable();
         assert_eq!(tv.check_scripts(&populated_tx), Ok(()));
+    }
+
+    #[test]
+    fn ai_state_scripts_execute_csv_and_selector_branches() {
+        fn spk(script: Vec<u8>) -> ScriptPublicKey {
+            ScriptPublicKey::new(0, script.into())
+        }
+
+        fn spend(signature_script: Vec<u8>, sequence: u64, sig_op_count: u8) -> Transaction {
+            Transaction::new(
+                TX_VERSION,
+                vec![TransactionInput::new(TransactionOutpoint::default(), signature_script, sequence, sig_op_count)],
+                vec![TransactionOutput::new(900, ScriptPublicKey::new(0, vec![0x51].into()))],
+                0,
+                SUBNETWORK_ID_NATIVE,
+                0,
+                vec![],
+            )
+        }
+
+        let params = MAINNET_PARAMS.clone();
+        let validator = TransactionValidator::new_for_tests(
+            params.max_tx_inputs,
+            params.max_tx_outputs,
+            params.max_signature_script_len,
+            params.max_script_public_key_len,
+            params.coinbase_payload_script_public_key_max_len,
+            params.coinbase_maturity(),
+            params.ghostdag_k(),
+            Default::default(),
+        );
+        let requester_key = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &[7u8; 32]).unwrap();
+        let requester_pubkey = requester_key.x_only_public_key().0.serialize();
+        let request_entry = UtxoEntry::new(
+            1_000,
+            spk(build_ai_request_state_script(&AiRequestState { requester_pubkey })),
+            0,
+            false,
+        );
+
+        let mut refund = sign(
+            MutableTransaction::with_entries(spend(vec![], AI_REQUEST_TIMEOUT_BLOCKS, 1), vec![request_entry.clone()]),
+            requester_key,
+        );
+        refund.tx.inputs[0].signature_script.push(0x51);
+        let refund = refund.as_verifiable();
+        assert_eq!(
+            validator.validate_populated_transaction_and_get_fee(
+                &refund,
+                AI_REQUEST_TIMEOUT_BLOCKS - 1,
+                TxValidationFlags::SkipMassCheck,
+                None,
+            ),
+            Err(TxRuleError::SequenceLockConditionsAreNotMet),
+        );
+        assert_eq!(
+            validator.validate_populated_transaction_and_get_fee(
+                &refund,
+                AI_REQUEST_TIMEOUT_BLOCKS,
+                TxValidationFlags::SkipMassCheck,
+                None,
+            ),
+            Ok(100),
+        );
+
+        let claim_tx = spend(vec![0x00], u64::MAX, 0);
+        let claim = PopulatedTransaction::new(&claim_tx, vec![request_entry]);
+        assert_eq!(
+            validator.validate_populated_transaction_and_get_fee(&claim, 0, TxValidationFlags::SkipMassCheck, None),
+            Ok(100),
+        );
+
+        let lease_entry = UtxoEntry::new(
+            1_000,
+            spk(build_ai_lease_state_script(&AiLeaseState {
+                request_txid: [3u8; 32],
+                requester_pubkey,
+                terminal_daa_score: 1_000,
+                claimant_pubkey: [8u8; 32],
+            })),
+            0,
+            false,
+        );
+        let reassignment_tx = spend(vec![0x51, 0x00], AI_LEASE_BLOCKS, 0);
+        let reassignment = PopulatedTransaction::new(&reassignment_tx, vec![lease_entry]);
+        assert_eq!(
+            validator.validate_populated_transaction_and_get_fee(
+                &reassignment,
+                AI_LEASE_BLOCKS - 1,
+                TxValidationFlags::SkipMassCheck,
+                None,
+            ),
+            Err(TxRuleError::SequenceLockConditionsAreNotMet),
+        );
+        assert_eq!(
+            validator.validate_populated_transaction_and_get_fee(
+                &reassignment,
+                AI_LEASE_BLOCKS,
+                TxValidationFlags::SkipMassCheck,
+                None,
+            ),
+            Ok(100),
+        );
     }
 }

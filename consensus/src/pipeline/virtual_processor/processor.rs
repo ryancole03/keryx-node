@@ -122,6 +122,7 @@ pub struct VirtualStateProcessor {
     pub(super) genesis: GenesisBlock,
     pub(super) max_block_parents: u8,
     pub(super) mergeset_size_limit: u64,
+    pub(super) image_claims_enabled: bool,
 
     // Stores
     pub(super) statuses_store: Arc<RwLock<DbStatusesStore>>,
@@ -306,6 +307,7 @@ impl VirtualStateProcessor {
             genesis: params.genesis.clone(),
             max_block_parents: params.max_block_parents(),
             mergeset_size_limit: params.mergeset_size_limit(),
+            image_claims_enabled: params.net.network_type == keryx_consensus_core::network::NetworkType::Devnet,
 
             db,
             statuses_store: storage.statuses_store.clone(),

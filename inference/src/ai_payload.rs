@@ -24,6 +24,16 @@ pub const AI_RESPONSE_PAYLOAD_LEN: usize = 78;
 pub const MIN_AI_RESPONSE_PAYLOAD_LEN: usize = AI_RESPONSE_PAYLOAD_LEN;
 pub const MAX_AI_RESPONSE_PAYLOAD_LEN: usize = AI_RESPONSE_PAYLOAD_LEN;
 
+/// Binary payload layout for `SUBNETWORK_ID_AI_CLAIM` transactions:
+/// `[request_txid: 32] [claimant_pubkey: 32] [signature: 64]`
+pub const AI_CLAIM_PAYLOAD_LEN: usize = 128;
+pub const MIN_AI_CLAIM_PAYLOAD_LEN: usize = AI_CLAIM_PAYLOAD_LEN;
+pub const MAX_AI_CLAIM_PAYLOAD_LEN: usize = AI_CLAIM_PAYLOAD_LEN;
+pub const AI_LEASE_BLOCKS: u64 = 100;
+pub const AI_REQUEST_TIMEOUT_BLOCKS: u64 = 1_000;
+pub const AI_REQUEST_STATE_SCRIPT_LEN: usize = 48;
+pub const AI_LEASE_STATE_SCRIPT_LEN: usize = 162;
+
 /// Binary payload layout for `SUBNETWORK_ID_AI_CHALLENGE` transactions:
 /// `[response_hash: 32] [challenger_deposit: 8 LE] [challenger_spk_version: 2 LE] [challenger_spk: 32] [proof_data…]`
 /// `proof_data` is empty for Phase 3 A2b stubs; 32 bytes (request_hash) for Phase 3 C re-execution.
@@ -36,6 +46,7 @@ pub const MAX_AI_CHALLENGE_PAYLOAD_LEN: usize = 32_768;
 pub const SUBNETWORK_ID_AI_REQUEST_HEX: &str = "0300000000000000000000000000000000000000";
 pub const SUBNETWORK_ID_AI_RESPONSE_HEX: &str = "0400000000000000000000000000000000000000";
 pub const SUBNETWORK_ID_AI_CHALLENGE_HEX: &str = "0500000000000000000000000000000000000000";
+pub const SUBNETWORK_ID_AI_CLAIM_HEX: &str = "0600000000000000000000000000000000000000";
 
 /// Payload of a `SUBNETWORK_ID_AI_REQUEST` transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +146,109 @@ impl AiResponsePayload {
     pub fn cid_v0(&self) -> String {
         base58btc_encode(&self.response_ipfs_cid)
     }
+}
+
+/// Signed request ownership claim. Consensus binds the signature to the claim's
+/// spent state outpoint, preventing replay across lease generations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiClaimPayload {
+    pub request_txid: [u8; 32],
+    pub claimant_pubkey: [u8; 32],
+    pub signature: [u8; 64],
+}
+
+impl AiClaimPayload {
+    pub fn new(request_txid: [u8; 32], claimant_pubkey: [u8; 32], signature: [u8; 64]) -> Self {
+        Self { request_txid, claimant_pubkey, signature }
+    }
+
+    pub fn serialize(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(AI_CLAIM_PAYLOAD_LEN);
+        out.extend_from_slice(&self.request_txid);
+        out.extend_from_slice(&self.claimant_pubkey);
+        out.extend_from_slice(&self.signature);
+        out
+    }
+
+    pub fn deserialize(data: &[u8]) -> Option<Self> {
+        if data.len() != AI_CLAIM_PAYLOAD_LEN {
+            return None;
+        }
+        Some(Self {
+            request_txid: data[0..32].try_into().ok()?,
+            claimant_pubkey: data[32..64].try_into().ok()?,
+            signature: data[64..128].try_into().ok()?,
+        })
+    }
+
+    pub fn from_hex(payload_hex: &str) -> Option<Self> {
+        let bytes = hex::decode(payload_hex).ok()?;
+        Self::deserialize(&bytes)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiRequestState {
+    pub requester_pubkey: [u8; 32],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiLeaseState {
+    pub request_txid: [u8; 32],
+    pub requester_pubkey: [u8; 32],
+    pub terminal_daa_score: u64,
+    pub claimant_pubkey: [u8; 32],
+}
+
+/// Request state: requester-signature refund after the fixed timeout, otherwise claimable.
+pub fn build_ai_request_state_script(state: &AiRequestState) -> Vec<u8> {
+    let mut script = Vec::with_capacity(AI_REQUEST_STATE_SCRIPT_LEN);
+    script.extend_from_slice(&[4, b'K', b'I', b'M', b'G', 0x75]); // magic, OP_DROP
+    script.extend_from_slice(&[0x63, 2, 0xe8, 0x03, 0xb1, 32]); // OP_IF 1000 OP_CSV OP_DATA_32
+    script.extend_from_slice(&state.requester_pubkey);
+    script.extend_from_slice(&[0xac, 0x67, 0x51, 0x68]); // OP_CHECKSIG OP_ELSE OP_TRUE OP_ENDIF
+    script
+}
+
+pub fn parse_ai_request_state_script(script: &[u8]) -> Option<AiRequestState> {
+    if script.len() != AI_REQUEST_STATE_SCRIPT_LEN {
+        return None;
+    }
+    let state = AiRequestState {
+        requester_pubkey: script[12..44].try_into().ok()?,
+    };
+    (build_ai_request_state_script(&state) == script).then_some(state)
+}
+
+/// Lease state: claimant response, timed reassignment, or requester refund.
+pub fn build_ai_lease_state_script(state: &AiLeaseState) -> Vec<u8> {
+    let mut script = Vec::with_capacity(AI_LEASE_STATE_SCRIPT_LEN);
+    script.extend_from_slice(&[4, b'K', b'I', b'M', b'G', 0x75]);
+    script.push(32);
+    script.extend_from_slice(&state.request_txid);
+    script.extend_from_slice(&[0x75, 32]);
+    script.extend_from_slice(&state.requester_pubkey);
+    script.extend_from_slice(&[0x75, 8]);
+    script.extend_from_slice(&state.terminal_daa_score.to_le_bytes());
+    script.extend_from_slice(&[0x75, 0x63, 32]);
+    script.extend_from_slice(&state.claimant_pubkey);
+    script.extend_from_slice(&[0xac, 0x67, 0x63, 1, AI_LEASE_BLOCKS as u8, 0xb1, 0x51, 0x67, 32]);
+    script.extend_from_slice(&state.requester_pubkey);
+    script.extend_from_slice(&[0xac, 0x68, 0x68]);
+    script
+}
+
+pub fn parse_ai_lease_state_script(script: &[u8]) -> Option<AiLeaseState> {
+    if script.len() != AI_LEASE_STATE_SCRIPT_LEN {
+        return None;
+    }
+    let state = AiLeaseState {
+        request_txid: script[7..39].try_into().ok()?,
+        requester_pubkey: script[41..73].try_into().ok()?,
+        terminal_daa_score: u64::from_le_bytes(script[75..83].try_into().ok()?),
+        claimant_pubkey: script[86..118].try_into().ok()?,
+    };
+    (build_ai_lease_state_script(&state) == script).then_some(state)
 }
 
 /// Payload of a `SUBNETWORK_ID_AI_CHALLENGE` transaction.
@@ -258,6 +372,42 @@ mod tests {
         assert!(AiResponsePayload::deserialize(&[0u8; 40]).is_none());
         assert!(AiResponsePayload::deserialize(&[0u8; 77]).is_none());
         assert!(AiResponsePayload::deserialize(&[0u8; 79]).is_none());
+    }
+
+    #[test]
+    fn ai_claim_roundtrip() {
+        let claim = AiClaimPayload::new([1u8; 32], [2u8; 32], [3u8; 64]);
+        let bytes = claim.serialize();
+        assert_eq!(bytes.len(), AI_CLAIM_PAYLOAD_LEN);
+        assert_eq!(AiClaimPayload::deserialize(&bytes), Some(claim));
+    }
+
+    #[test]
+    fn ai_claim_rejects_wrong_size() {
+        assert!(AiClaimPayload::deserialize(&[0u8; AI_CLAIM_PAYLOAD_LEN - 1]).is_none());
+        assert!(AiClaimPayload::deserialize(&[0u8; AI_CLAIM_PAYLOAD_LEN + 1]).is_none());
+    }
+
+    #[test]
+    fn ai_state_scripts_roundtrip_and_reject_mutation() {
+        let request = AiRequestState { requester_pubkey: [4; 32] };
+        let request_script = build_ai_request_state_script(&request);
+        assert_eq!(request_script.len(), AI_REQUEST_STATE_SCRIPT_LEN);
+        assert_eq!(parse_ai_request_state_script(&request_script), Some(request.clone()));
+
+        let lease = AiLeaseState {
+            request_txid: [5; 32],
+            requester_pubkey: request.requester_pubkey,
+            terminal_daa_score: 10_000,
+            claimant_pubkey: [6; 32],
+        };
+        let lease_script = build_ai_lease_state_script(&lease);
+        assert_eq!(lease_script.len(), AI_LEASE_STATE_SCRIPT_LEN);
+        assert_eq!(parse_ai_lease_state_script(&lease_script), Some(lease));
+
+        let mut malformed = lease_script;
+        malformed[0] = 3;
+        assert!(parse_ai_lease_state_script(&malformed).is_none());
     }
 
     #[test]

@@ -108,6 +108,9 @@ pub enum TxRuleError {
     #[error("AiResponse transaction has a null (all-zero) request_hash")]
     AiResponseNullRequestHash,
 
+    #[error("AiClaim transaction has a null (all-zero) request_txid")]
+    AiClaimNullRequestTxid,
+
     #[error("AiChallenge transaction has a null (all-zero) response_hash")]
     AiChallengeNullResponseHash,
 

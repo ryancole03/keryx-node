@@ -13,12 +13,16 @@ pub mod model_fixed;
 pub mod task;
 
 pub use ai_payload::{
-    AiRequestPayload, AiResponsePayload, AiChallengePayload,
+    AiRequestPayload, AiResponsePayload, AiChallengePayload, AiClaimPayload, AiRequestState, AiLeaseState,
+    build_ai_request_state_script, parse_ai_request_state_script, build_ai_lease_state_script, parse_ai_lease_state_script,
     MIN_AI_REQUEST_PAYLOAD_LEN, MAX_AI_REQUEST_PAYLOAD_LEN,
     MIN_AI_REQUEST_PRIORITY_FEE, INFERENCE_REWARD_TOKEN_STEP,
     MIN_AI_RESPONSE_PAYLOAD_LEN, MAX_AI_RESPONSE_PAYLOAD_LEN,
+    MIN_AI_CLAIM_PAYLOAD_LEN, MAX_AI_CLAIM_PAYLOAD_LEN,
+    AI_LEASE_BLOCKS, AI_REQUEST_TIMEOUT_BLOCKS, AI_REQUEST_STATE_SCRIPT_LEN, AI_LEASE_STATE_SCRIPT_LEN,
     MIN_AI_CHALLENGE_PAYLOAD_LEN, MAX_AI_CHALLENGE_PAYLOAD_LEN,
     SUBNETWORK_ID_AI_REQUEST_HEX, SUBNETWORK_ID_AI_RESPONSE_HEX, SUBNETWORK_ID_AI_CHALLENGE_HEX,
+    SUBNETWORK_ID_AI_CLAIM_HEX,
 };
 pub use fraud_proof::{verify_fraud_proof, compute_ai_commitment, FraudProofResult, FRAUD_PROOF_LEN};
 

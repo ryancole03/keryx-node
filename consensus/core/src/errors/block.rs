@@ -177,6 +177,9 @@ pub enum RuleError {
     #[error("AiRequest tx {0} escrow output value {1} sompi is below inference_reward {2} sompi")]
     AiRequestEscrowBelowInferenceReward(TransactionId, u64, u64),
 
+    #[error("AI state transition tx {0} is invalid: {1}")]
+    AiStateTransitionInvalid(TransactionId, &'static str),
+
     #[error("invalid transactions in new block template")]
     InvalidTransactionsInNewBlock(HashMap<TransactionId, TxRuleError>),
 

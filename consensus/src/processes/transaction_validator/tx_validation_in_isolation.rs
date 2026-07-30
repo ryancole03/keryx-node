@@ -1,9 +1,9 @@
 use crate::constants::{MAX_SOMPI, TX_VERSION};
 use keryx_consensus_core::tx::Transaction;
 use keryx_inference::{
-    AiChallengePayload, AiResponsePayload,
-    MAX_AI_CHALLENGE_PAYLOAD_LEN, MAX_AI_REQUEST_PAYLOAD_LEN, MAX_AI_RESPONSE_PAYLOAD_LEN,
-    MIN_AI_CHALLENGE_PAYLOAD_LEN, MIN_AI_REQUEST_PAYLOAD_LEN, MIN_AI_RESPONSE_PAYLOAD_LEN,
+    AiChallengePayload, AiClaimPayload, AiResponsePayload,
+    MAX_AI_CHALLENGE_PAYLOAD_LEN, MAX_AI_CLAIM_PAYLOAD_LEN, MAX_AI_REQUEST_PAYLOAD_LEN, MAX_AI_RESPONSE_PAYLOAD_LEN,
+    MIN_AI_CHALLENGE_PAYLOAD_LEN, MIN_AI_CLAIM_PAYLOAD_LEN, MIN_AI_REQUEST_PAYLOAD_LEN, MIN_AI_RESPONSE_PAYLOAD_LEN,
 };
 use std::collections::HashSet;
 
@@ -29,6 +29,7 @@ impl TransactionValidator {
         check_transaction_subnetwork(tx)?;
         check_ai_payload_len(tx)?;
         check_ai_response_request_hash(tx)?;
+        check_ai_claim_request_txid(tx)?;
         check_ai_challenge_response_hash(tx)?;
         check_transaction_version(tx)
     }
@@ -186,6 +187,17 @@ fn check_ai_response_request_hash(tx: &Transaction) -> TxResult<()> {
     }
 }
 
+fn check_ai_claim_request_txid(tx: &Transaction) -> TxResult<()> {
+    if !tx.is_ai_claim() {
+        return Ok(());
+    }
+    match AiClaimPayload::deserialize(&tx.payload) {
+        None => Err(TxRuleError::AiPayloadTooShort(tx.payload.len(), MIN_AI_CLAIM_PAYLOAD_LEN)),
+        Some(claim) if claim.request_txid == [0u8; 32] => Err(TxRuleError::AiClaimNullRequestTxid),
+        _ => Ok(()),
+    }
+}
+
 fn check_ai_payload_len(tx: &Transaction) -> TxResult<()> {
     let (min, max) = if tx.is_ai_request() {
         (MIN_AI_REQUEST_PAYLOAD_LEN, MAX_AI_REQUEST_PAYLOAD_LEN)
@@ -193,6 +205,8 @@ fn check_ai_payload_len(tx: &Transaction) -> TxResult<()> {
         (MIN_AI_RESPONSE_PAYLOAD_LEN, MAX_AI_RESPONSE_PAYLOAD_LEN)
     } else if tx.is_ai_challenge() {
         (MIN_AI_CHALLENGE_PAYLOAD_LEN, MAX_AI_CHALLENGE_PAYLOAD_LEN)
+    } else if tx.is_ai_claim() {
+        (MIN_AI_CLAIM_PAYLOAD_LEN, MAX_AI_CLAIM_PAYLOAD_LEN)
     } else {
         return Ok(());
     };
@@ -220,10 +234,11 @@ fn check_ai_challenge_response_hash(tx: &Transaction) -> TxResult<()> {
 #[cfg(test)]
 mod tests {
     use keryx_consensus_core::{
-        subnets::{SUBNETWORK_ID_COINBASE, SUBNETWORK_ID_NATIVE, SubnetworkId},
+        subnets::{SUBNETWORK_ID_AI_CLAIM, SUBNETWORK_ID_COINBASE, SUBNETWORK_ID_NATIVE, SubnetworkId},
         tx::{ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutpoint, TransactionOutput, scriptvec},
     };
     use keryx_core::assert_match;
+    use keryx_inference::AiClaimPayload;
 
     use crate::{
         constants::TX_VERSION,
@@ -348,8 +363,16 @@ mod tests {
         tv.validate_tx_in_isolation(&valid_tx).unwrap();
 
         let mut tx: Transaction = valid_tx.clone();
-        tx.subnetwork_id = SubnetworkId::from_byte(6); // bytes 3-5 are now AI subnetworks
+        tx.subnetwork_id = SubnetworkId::from_byte(7); // bytes 3-6 are now AI subnetworks
         assert_match!(tv.validate_tx_in_isolation(&tx), Err(TxRuleError::SubnetworksDisabled(_)));
+
+        let mut tx = valid_tx.clone();
+        tx.subnetwork_id = SUBNETWORK_ID_AI_CLAIM;
+        tx.payload = AiClaimPayload::new([1; 32], [2; 32], [3; 64]).serialize();
+        tv.validate_tx_in_isolation(&tx).unwrap();
+
+        tx.payload = AiClaimPayload::new([0; 32], [2; 32], [3; 64]).serialize();
+        assert_match!(tv.validate_tx_in_isolation(&tx), Err(TxRuleError::AiClaimNullRequestTxid));
 
         let mut tx = valid_tx.clone();
         tx.inputs = vec![];

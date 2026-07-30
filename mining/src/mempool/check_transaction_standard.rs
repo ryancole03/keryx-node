@@ -9,6 +9,7 @@ use keryx_consensus_core::{
     tx::{MutableTransaction, PopulatedTransaction, TransactionOutput},
 };
 use keryx_consensus_core::{hashing::sighash::SigHashReusedValuesUnsync, mass::NonContextualMasses};
+use keryx_inference::{parse_ai_lease_state_script, parse_ai_request_state_script};
 use keryx_txscript::{get_sig_op_count_upper_bound, is_unspendable, script_class::ScriptClass};
 
 /// MAX_STANDARD_P2SH_SIG_OPS is the maximum number of signature operations
@@ -93,7 +94,11 @@ impl Mempool {
                 return Err(NonStandardError::RejectScriptPublicKeyVersion(transaction_id, i));
             }
 
-            if ScriptClass::from_script(&output.script_public_key) == ScriptClass::NonStandard {
+            let is_ai_state = (transaction.tx.is_ai_request()
+                && parse_ai_request_state_script(output.script_public_key.script()).is_some())
+                || (transaction.tx.is_ai_claim()
+                    && parse_ai_lease_state_script(output.script_public_key.script()).is_some());
+            if ScriptClass::from_script(&output.script_public_key) == ScriptClass::NonStandard && !is_ai_state {
                 return Err(NonStandardError::RejectOutputScriptClass(transaction_id, i));
             }
 
@@ -179,7 +184,7 @@ impl Mempool {
 
         // AiResponse and AiChallenge transactions carry no inputs/outputs and are feeless by design.
         // All other transactions must pay the flat minimum fee of 0.3 KRX.
-        if !transaction.tx.is_ai_response() && !transaction.tx.is_ai_challenge() {
+        if !transaction.tx.is_ai_response() && !transaction.tx.is_ai_challenge() && !transaction.tx.is_ai_claim() {
             let fee = transaction.calculated_fee.unwrap();
             if fee < MINIMUM_FLAT_TX_FEE_SOMPI {
                 return Err(NonStandardError::RejectInsufficientFee(transaction_id, fee, MINIMUM_FLAT_TX_FEE_SOMPI));
@@ -191,10 +196,13 @@ impl Mempool {
             // they have already been checked prior to calling this
             // function.
             let entry = transaction.entries[i].as_ref().unwrap();
+            let is_ai_state = parse_ai_request_state_script(entry.script_public_key.script()).is_some()
+                || parse_ai_lease_state_script(entry.script_public_key.script()).is_some();
             match ScriptClass::from_script(&entry.script_public_key) {
-                ScriptClass::NonStandard => {
+                ScriptClass::NonStandard if !is_ai_state => {
                     return Err(NonStandardError::RejectInputScriptClass(transaction_id, i));
                 }
+                ScriptClass::NonStandard => {}
                 ScriptClass::PubKey => {}
                 ScriptClass::PubKeyECDSA => {}
                 ScriptClass::CsvPubKey => {}
@@ -214,7 +222,7 @@ impl Mempool {
             // use the max over all masses and will affect tx selection to block template)
             let minimum_fee =
                 self.minimum_required_transaction_relay_fee(transaction.calculated_non_contextual_masses.unwrap().compute_mass);
-            if transaction.calculated_fee.unwrap() < minimum_fee {
+            if !transaction.tx.is_ai_claim() && transaction.calculated_fee.unwrap() < minimum_fee {
                 return Err(NonStandardError::RejectInsufficientFee(transaction_id, transaction.calculated_fee.unwrap(), minimum_fee));
             }
         }
