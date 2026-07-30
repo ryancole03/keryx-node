@@ -304,6 +304,18 @@ pub const POM_TIERS: &[crate::pom::PomTier] = &[
     },
 ];
 
+pub const DEVNET_POM_TIERS: &[crate::pom::PomTier] = &[crate::pom::PomTier {
+    model_id: [
+        0x96, 0x85, 0x39, 0x4c, 0xae, 0x6e, 0xde, 0x69, 0xf2, 0x8d, 0x17, 0x99, 0xad, 0x54, 0xbd, 0x7c,
+        0x05, 0x9a, 0x94, 0x1e, 0xb3, 0xd3, 0x05, 0x48, 0x02, 0xbf, 0x31, 0x84, 0x22, 0x29, 0x47, 0x45,
+    ],
+    root: [
+        0x49, 0xa1, 0x67, 0xb4, 0x99, 0xca, 0x56, 0x31, 0xbd, 0x73, 0x1e, 0x97, 0x17, 0xad, 0xbd, 0x41,
+        0xe8, 0xce, 0x9a, 0x10, 0xc5, 0xb3, 0x22, 0x2e, 0xb3, 0x4d, 0x42, 0x89, 0xed, 0xa9, 0xfb, 0x2b,
+    ],
+    chunks: 58_842_511,
+}];
+
 /// Post-H2 (5-tier) possession anchors, gated by `very_light_activation`. Inserts `--very-light`
 /// Qwen3-1.7B at tier 0 (the existing tiers shift up by one) and replaces the top tier's 70B Q4
 /// with the 32 GB-servable Q2_K_L. MUST mirror the miner's `pom_tier_index` post-H2 ordering:
@@ -1633,7 +1645,7 @@ pub const DEVNET_PARAMS: Params = Params {
 
     deflationary_phase_daa_score: 0,
     pre_deflationary_phase_base_subsidy: TenBps::pre_deflationary_phase_base_subsidy(),
-    skip_proof_of_work: false,
+    skip_proof_of_work: true,
     max_block_level: 250,
     pruning_proof_m: 1000,
 
@@ -1647,31 +1659,28 @@ pub const DEVNET_PARAMS: Params = Params {
     inference_reward_minimums: INFERENCE_REWARD_MINIMUMS,
     opoi_v2_activation: ForkActivation::always(),
     inference_reward_minimums_v2: INFERENCE_REWARD_MINIMUMS_V2,
-    // PoM possession: dormant until miner emission (§6) + P2P transport land; flip with §7.
-    pom_activation: ForkActivation::never(),
-    very_light_activation: ForkActivation::never(),
-    pom_level_activation: ForkActivation::never(),
-    inference_min_h2_activation: ForkActivation::never(),
+    pom_activation: ForkActivation::new(0),
+    very_light_activation: ForkActivation::new(0),
+    pom_level_activation: ForkActivation::new(1),
+    inference_min_h2_activation: ForkActivation::new(0),
     inference_reward_minimums_v2_h2: INFERENCE_REWARD_MINIMUMS_V2_H2,
-    pow_salt_v2_activation: ForkActivation::never(),
-    pow_salt_v4_activation: ForkActivation::never(),
-    ratio_reward_activation: ForkActivation::never(),
+    pow_salt_v2_activation: ForkActivation::new(0),
+    pow_salt_v4_activation: ForkActivation::new(0),
+    ratio_reward_activation: ForkActivation::new(0),
     ratio_verification_activation: ForkActivation::new(0), // verify all (no corrupted history)
     difficulty_reset_activation: ForkActivation::never(),
-    difficulty_reset_activation_h4: ForkActivation::never(),
-    difficulty_reset_activation_h5: ForkActivation::never(),
-    h5_activation: ForkActivation::never(),
-    h5_1_activation: ForkActivation::never(),
-    h5_2_activation: ForkActivation::never(),
+    difficulty_reset_activation_h4: ForkActivation::new(3_000),
+    difficulty_reset_activation_h5: ForkActivation::new(3_000),
+    h5_activation: ForkActivation::new(3_000),
+    h5_1_activation: ForkActivation::new(3_000),
+    h5_2_activation: ForkActivation::new(4_000),
     chain_anchor: None,
-    ratio_reward_window: RATIO_REWARD_WINDOW,
-    ratio_reward_window_daa: RATIO_REWARD_WINDOW_DAA,
+    ratio_reward_window: 1_000,
+    ratio_reward_window_daa: 1_000,
 
-    // Coin-age holder-reward (v3): DORMANT until the H4 hard fork is scheduled. The whole
-    // machinery (effective_daa UtxoEntry field, bucket indexes, maturation queue) gates here.
-    coin_age_activation: ForkActivation::never(),
-    coin_age_verification_activation: ForkActivation::never(),
-    coin_age_maturity_w: COIN_AGE_MATURITY_W,
+    coin_age_activation: ForkActivation::new(3_000),
+    coin_age_verification_activation: ForkActivation::new(3_000),
+    coin_age_maturity_w: 2_000,
 };
 
 #[cfg(test)]

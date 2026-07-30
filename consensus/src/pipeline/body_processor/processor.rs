@@ -31,6 +31,7 @@ use keryx_consensus_core::{
     blockstatus::BlockStatus::{self, StatusHeaderOnly, StatusInvalid},
     config::{genesis::GenesisBlock, params::{ForkActivation, Params}},
     mass::{Mass, MassCalculator, MassOps},
+    network::NetworkType,
     pom::PomProof,
     tx::Transaction,
 };
@@ -62,6 +63,7 @@ pub struct BlockBodyProcessor {
     pub(super) genesis: GenesisBlock,
     pub(super) ghostdag_k: KType,
     pub(super) skip_opoi: bool,
+    pub(super) devnet: bool,
     /// PoM possession activation — when active at a block's daa_score, its `pom_proof` is verified.
     pub(super) pom_activation: ForkActivation,
     /// H2 lineup gate — selects the 5-tier `pom_tiers` set when active at a block's daa_score.
@@ -142,6 +144,7 @@ impl BlockBodyProcessor {
             genesis: params.genesis.clone(),
             ghostdag_k: params.ghostdag_k(),
             skip_opoi: params.skip_proof_of_work,
+            devnet: params.net.network_type == NetworkType::Devnet,
             pom_activation: params.pom_activation,
             very_light_activation: params.very_light_activation,
             pom_level_activation: params.pom_level_activation,

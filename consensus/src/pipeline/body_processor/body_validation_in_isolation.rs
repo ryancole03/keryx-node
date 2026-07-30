@@ -5,7 +5,7 @@ use crate::errors::{BlockProcessResult, RuleError};
 use crate::processes::{coinbase::coinbase_outputs_limit, transaction_validator::errors::TxRuleError};
 use keryx_consensus_core::{
     block::Block,
-    config::params::{POM_OPENINGS, POM_WALK_STEPS, pom_tiers},
+    config::params::{DEVNET_POM_TIERS, POM_OPENINGS, POM_WALK_STEPS, pom_tiers},
     hashing::header::hash_override_nonce_time,
     mass::{ContextualMasses, Mass, NonContextualMasses},
     merkle::calc_hash_merkle_root,
@@ -183,11 +183,15 @@ impl BlockBodyProcessor {
         // coin_age_verification) > H2 (5-tier, very_light) > legacy 4-tier. Chosen from this block's
         // own daa_score so archival/IBD recomputation stays canonical. H4 co-activates with the
         // recompute-from-chunks verifier; H5 rides the same v2 verifier with the non-foldable walk.
-        let tiers = pom_tiers(
-            self.h5_activation.is_active(header.daa_score),
-            self.coin_age_verification_activation.is_active(header.daa_score),
-            self.very_light_activation.is_active(header.daa_score),
-        );
+        let tiers = if self.devnet {
+            DEVNET_POM_TIERS
+        } else {
+            pom_tiers(
+                self.h5_activation.is_active(header.daa_score),
+                self.coin_age_verification_activation.is_active(header.daa_score),
+                self.very_light_activation.is_active(header.daa_score),
+            )
+        };
         let tier = tiers.get(proof.tier as usize).ok_or(RuleError::PomUnknownTier(proof.tier))?;
 
         // pre_pow_hash commits everything except nonce/time (same as the legacy PoW front-end).
