@@ -1354,6 +1354,19 @@ impl VirtualStateProcessor {
 /// - priority_fee below MIN_AI_REQUEST_PRIORITY_FEE
 /// - UTXO fee < priority_fee (inference_reward now goes to output[1] escrow, not fee)
 /// - output[1] missing, not a CSV P2PK script, or value < inference_reward
+const LEGACY_IMAGE_REQUEST_STEPS: u32 = 12;
+
+fn billable_ai_request_units(model_id: [u8; 32], max_tokens: u32, image_claims_enabled: bool) -> u32 {
+    if image_claims_enabled
+        && max_tokens == 0
+        && DEVNET_POM_TIERS.iter().any(|tier| tier.model_id == model_id)
+    {
+        LEGACY_IMAGE_REQUEST_STEPS
+    } else {
+        max_tokens
+    }
+}
+
 fn check_ai_request_inference_rewards(
     txs: &[Transaction],
     validated: &[(keryx_consensus_core::tx::ValidatedTransaction<'_>, u32)],
@@ -1371,7 +1384,8 @@ fn check_ai_request_inference_rewards(
             // Check inference_reward minimum per model_id, including token-count surcharge.
             // effective_min = base[model] + ceil(max_tokens / 64) * TOKEN_STEP
             if let Some(&(_, base_reward)) = minimums.iter().find(|(id, _)| *id == req.model_id) {
-                let token_surcharge = ((req.max_tokens as u64 + 63) / 64) * INFERENCE_REWARD_TOKEN_STEP;
+                let billable_tokens = billable_ai_request_units(req.model_id, req.max_tokens, image_claims_enabled);
+                let token_surcharge = ((billable_tokens as u64 + 63) / 64) * INFERENCE_REWARD_TOKEN_STEP;
                 let effective_min = base_reward + token_surcharge;
                 if req.inference_reward < effective_min {
                     return Err(AiRequestInferenceRewardBelowMinimum(
@@ -1947,6 +1961,14 @@ mod tests {
         let resp_bad = make_ai_response_for(&req_bad);
         let txs = vec![make_coinbase_with_caps(&[declared]), req_ok, req_bad, resp_ok, resp_bad];
         assert!(matches!(check_ai_response_model_caps(&txs), Err(AiResponseModelCapMissing(_, _))));
+    }
+
+    #[test]
+    fn legacy_image_requests_are_billed_at_the_quality_floor() {
+        let model_id = DEVNET_POM_TIERS[0].model_id;
+        assert_eq!(billable_ai_request_units(model_id, 0, true), LEGACY_IMAGE_REQUEST_STEPS);
+        assert_eq!(billable_ai_request_units(model_id, 0, false), 0);
+        assert_eq!(billable_ai_request_units(model_id, 30, true), 30);
     }
 
     #[test]

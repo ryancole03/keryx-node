@@ -1,0 +1,2134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Keryx image request console</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --paper: #f0eee8;
+      --surface: #f8f6f0;
+      --ink: #171813;
+      --muted: #66675f;
+      --line: #b8b7ae;
+      --line-strong: #24251f;
+      --accent: #a85f00;
+      --accent-ink: #fff8e9;
+      --danger: #9d3028;
+      --ok: #276b3b;
+      --grid: rgba(23, 24, 19, 0.055);
+      --display: "Bahnschrift SemiCondensed", "DIN Alternate", "Arial Narrow", sans-serif;
+      --body: "Aptos", "Segoe UI Variable", "Segoe UI", sans-serif;
+      --mono: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --paper: #12130f;
+        --surface: #191a15;
+        --ink: #edeee6;
+        --muted: #a3a59b;
+        --line: #43453d;
+        --line-strong: #d5d7cc;
+        --accent: #e29421;
+        --accent-ink: #17130b;
+        --danger: #ef766b;
+        --ok: #75bd82;
+        --grid: rgba(237, 238, 230, 0.045);
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      min-width: 320px;
+      background: var(--paper);
+    }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      color: var(--ink);
+      background-color: var(--paper);
+      background-image:
+        linear-gradient(var(--grid) 1px, transparent 1px),
+        linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+      background-size: 24px 24px;
+      font-family: var(--body);
+      line-height: 1.45;
+    }
+
+    button,
+    textarea,
+    select {
+      font: inherit;
+    }
+
+    button,
+    select {
+      cursor: pointer;
+    }
+
+    button:focus-visible,
+    textarea:focus-visible,
+    select:focus-visible,
+    [tabindex]:focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 3px;
+    }
+
+    .shell {
+      width: min(1480px, 100%);
+      min-height: 100vh;
+      margin: 0 auto;
+      padding: 22px clamp(16px, 2.6vw, 38px) 40px;
+    }
+
+    .masthead {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 24px;
+      align-items: end;
+      margin-bottom: 28px;
+      padding-bottom: 14px;
+      border-bottom: 2px solid var(--line-strong);
+    }
+
+    .brand-line {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 5px;
+      color: var(--accent);
+      font: 700 0.72rem/1 var(--mono);
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+
+    .signal {
+      width: 9px;
+      height: 9px;
+      background: currentColor;
+      box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent), transparent 78%);
+    }
+
+    h1,
+    h2,
+    h3,
+    p {
+      margin-top: 0;
+    }
+
+    h1 {
+      max-width: 880px;
+      margin-bottom: 0;
+      font: 650 clamp(2.15rem, 5vw, 4.9rem)/0.88 var(--display);
+      letter-spacing: -0.045em;
+      text-transform: uppercase;
+    }
+
+    .network-stamp {
+      min-width: 156px;
+      padding: 10px 12px;
+      border: 1px solid var(--line-strong);
+      font: 600 0.72rem/1.45 var(--mono);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .network-stamp strong {
+      display: block;
+      color: var(--accent);
+      font-size: 0.9rem;
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(240px, 0.72fr) minmax(512px, 1.5fr) minmax(250px, 0.78fr);
+      grid-template-areas: "request output evidence";
+      gap: clamp(18px, 2.1vw, 32px);
+      align-items: start;
+    }
+
+    .request-panel {
+      grid-area: request;
+    }
+
+    .output-panel {
+      grid-area: output;
+      min-width: 0;
+    }
+
+    .evidence-panel {
+      grid-area: evidence;
+    }
+
+    .panel {
+      min-width: 0;
+      padding-top: 10px;
+      border-top: 4px solid var(--line-strong);
+    }
+
+    .panel-heading {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: baseline;
+      margin-bottom: 18px;
+    }
+
+    .panel-heading h2 {
+      margin-bottom: 0;
+      font: 650 1.25rem/1 var(--display);
+      letter-spacing: 0.025em;
+      text-transform: uppercase;
+    }
+
+    .index {
+      color: var(--muted);
+      font: 0.7rem/1 var(--mono);
+    }
+
+    .notice {
+      margin-bottom: 18px;
+      padding: 10px 0 10px 12px;
+      border-left: 3px solid var(--accent);
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+
+    label,
+    legend {
+      display: block;
+      margin-bottom: 7px;
+      font: 650 0.72rem/1.2 var(--mono);
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+    }
+
+    .field-note {
+      float: right;
+      color: var(--muted);
+      font-weight: 400;
+      letter-spacing: 0;
+      text-transform: none;
+    }
+
+    textarea,
+    select {
+      width: 100%;
+      color: var(--ink);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 0;
+    }
+
+    textarea {
+      min-height: 132px;
+      resize: vertical;
+      padding: 12px;
+    }
+
+    select {
+      height: 44px;
+      padding: 0 10px;
+    }
+
+    .quality-control {
+      display: grid;
+      gap: 9px;
+      padding: 11px;
+      background: color-mix(in srgb, var(--surface), var(--paper) 28%);
+      border: 1px solid var(--line);
+    }
+
+    .quality-control input[type="range"] {
+      width: 100%;
+      margin: 0;
+      accent-color: var(--accent);
+    }
+
+    .quality-scale {
+      display: flex;
+      justify-content: space-between;
+      color: var(--muted);
+      font: 0.62rem/1 var(--mono);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .quality-guide {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.76rem;
+    }
+
+    .field {
+      margin-bottom: 17px;
+    }
+
+    .form-row {
+      display: grid;
+      grid-template-columns: 0.8fr 1.2fr;
+      gap: 12px;
+      align-items: end;
+    }
+
+    .readout {
+      display: flex;
+      min-height: 44px;
+      align-items: center;
+      padding: 8px 10px;
+      overflow-wrap: anywhere;
+      background: color-mix(in srgb, var(--surface), var(--paper) 28%);
+      border: 1px solid var(--line);
+      color: var(--muted);
+      font: 0.74rem/1.3 var(--mono);
+    }
+
+    fieldset {
+      margin: 21px 0;
+      padding: 0;
+      border: 0;
+    }
+
+    .fixed-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border-top: 1px solid var(--line);
+      border-left: 1px solid var(--line);
+    }
+
+    .fixed-grid div {
+      min-height: 54px;
+      padding: 8px 9px;
+      border-right: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .fixed-grid dt {
+      color: var(--muted);
+      font: 0.63rem/1.2 var(--mono);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .fixed-grid dd {
+      margin: 5px 0 0;
+      font: 650 0.84rem/1.2 var(--display);
+    }
+
+    .submit-button {
+      position: relative;
+      width: 100%;
+      min-height: 50px;
+      padding: 12px 44px 12px 14px;
+      color: var(--accent-ink);
+      background: var(--accent);
+      border: 1px solid var(--accent);
+      border-radius: 0;
+      font: 700 0.8rem/1 var(--mono);
+      letter-spacing: 0.05em;
+      text-align: left;
+      text-transform: uppercase;
+    }
+
+    .submit-button::after {
+      content: "->";
+      position: absolute;
+      right: 15px;
+      top: 50%;
+      translate: 0 -50%;
+      font-size: 1.1rem;
+    }
+
+    .submit-button:hover:not(:disabled) {
+      filter: brightness(1.07);
+    }
+
+    .submit-button:disabled {
+      cursor: wait;
+      opacity: 0.62;
+    }
+
+    .form-status {
+      min-height: 1.4em;
+      margin: 9px 0 0;
+      color: var(--muted);
+      font-size: 0.78rem;
+    }
+
+    .history {
+      margin-top: 27px;
+      padding-top: 12px;
+      border-top: 1px solid var(--line-strong);
+    }
+
+    .history h3 {
+      margin-bottom: 10px;
+      font: 650 0.72rem/1 var(--mono);
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+    }
+
+    .request-list {
+      display: grid;
+      gap: 1px;
+      margin: 0;
+      padding: 0;
+      background: var(--line);
+      border: 1px solid var(--line);
+      list-style: none;
+    }
+
+    .request-list:empty {
+      display: none;
+    }
+
+    .request-button {
+      display: grid;
+      grid-template-columns: 10px minmax(0, 1fr);
+      gap: 9px;
+      width: 100%;
+      padding: 10px;
+      color: var(--ink);
+      background: var(--surface);
+      border: 0;
+      text-align: left;
+    }
+
+    .request-button:hover,
+    .request-button[aria-current="true"] {
+      background: color-mix(in srgb, var(--accent), var(--surface) 88%);
+    }
+
+    .request-mark {
+      width: 8px;
+      height: 8px;
+      margin-top: 3px;
+      border: 1px solid currentColor;
+    }
+
+    .request-button[aria-current="true"] .request-mark,
+    .request-mark.complete {
+      color: var(--accent);
+      background: currentColor;
+    }
+
+    .request-id,
+    .request-state {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .request-id {
+      font: 0.7rem/1.2 var(--mono);
+    }
+
+    .request-state {
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 0.72rem;
+    }
+
+    .stage {
+      position: relative;
+      width: min(100%, 512px);
+      aspect-ratio: 1;
+      margin: 0 auto;
+      overflow: hidden;
+      background:
+        linear-gradient(45deg, transparent 49.8%, var(--grid) 50%, transparent 50.2%),
+        linear-gradient(-45deg, transparent 49.8%, var(--grid) 50%, transparent 50.2%),
+        var(--surface);
+      border: 1px solid var(--line-strong);
+    }
+
+    .stage::before,
+    .stage::after {
+      content: "";
+      position: absolute;
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    .stage::before {
+      inset: 12px;
+      border: 1px solid color-mix(in srgb, var(--line), transparent 35%);
+    }
+
+    .stage::after {
+      top: 50%;
+      left: 50%;
+      width: 8px;
+      height: 8px;
+      translate: -50% -50%;
+      border: 1px solid var(--muted);
+    }
+
+    canvas {
+      position: relative;
+      z-index: 1;
+      display: block;
+      width: 100%;
+      height: 100%;
+      image-rendering: auto;
+    }
+
+    .stage.has-image::before,
+    .stage.has-image::after {
+      display: none;
+    }
+
+    .empty-overlay {
+      position: absolute;
+      z-index: 3;
+      inset: 0;
+      display: grid;
+      place-content: center;
+      padding: 42px;
+      text-align: center;
+    }
+
+    .empty-overlay strong {
+      display: block;
+      margin-bottom: 7px;
+      font: 650 1.3rem/1 var(--display);
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+    }
+
+    .empty-overlay span {
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+
+    .stage.has-image .empty-overlay {
+      display: none;
+    }
+
+    .image-caption {
+      width: min(100%, 512px);
+      min-height: 54px;
+      margin: 10px auto 0;
+      padding: 9px 0;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 0.8rem;
+      overflow-wrap: anywhere;
+    }
+
+    .image-caption strong {
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 0.68rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    .download-button {
+      display: block;
+      width: min(100%, 512px);
+      margin: 12px auto 0;
+      padding: 10px 12px;
+      color: var(--ink);
+      background: transparent;
+      border: 1px solid var(--line-strong);
+      font: 650 0.72rem/1 var(--mono);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    .download-button:hover:not(:disabled) {
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .download-button:disabled {
+      cursor: not-allowed;
+      opacity: 0.42;
+    }
+
+    .state-block {
+      margin-bottom: 22px;
+      padding: 13px 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .state-code {
+      display: block;
+      margin-bottom: 7px;
+      color: var(--accent);
+      font: 700 0.65rem/1 var(--mono);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .state-title {
+      margin-bottom: 7px;
+      font: 650 1.55rem/1 var(--display);
+      text-transform: uppercase;
+    }
+
+    .state-detail {
+      margin-bottom: 0;
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+
+    .timeline {
+      position: relative;
+      margin: 0 0 24px;
+      padding: 0;
+      list-style: none;
+    }
+
+    .timeline::before {
+      content: "";
+      position: absolute;
+      left: 9px;
+      top: 10px;
+      bottom: 18px;
+      width: 1px;
+      background: var(--line);
+    }
+
+    .timeline li {
+      position: relative;
+      display: grid;
+      grid-template-columns: 19px minmax(0, 1fr);
+      gap: 11px;
+      min-height: 56px;
+    }
+
+    .timeline-marker {
+      position: relative;
+      z-index: 1;
+      width: 19px;
+      height: 19px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+    }
+
+    .timeline li.done .timeline-marker {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .timeline li.active .timeline-marker {
+      border: 5px solid var(--accent);
+    }
+
+    .timeline-name {
+      display: block;
+      font: 650 0.78rem/1.1 var(--display);
+      letter-spacing: 0.035em;
+      text-transform: uppercase;
+    }
+
+    .timeline-detail {
+      display: block;
+      margin-top: 5px;
+      color: var(--muted);
+      font: 0.67rem/1.35 var(--mono);
+    }
+
+    .facts {
+      margin: 0;
+      border-top: 1px solid var(--line-strong);
+    }
+
+    .fact {
+      display: grid;
+      grid-template-columns: 76px minmax(0, 1fr);
+      gap: 10px;
+      padding: 9px 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .fact dt {
+      color: var(--muted);
+      font: 0.62rem/1.35 var(--mono);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    .fact dd {
+      margin: 0;
+      overflow-wrap: anywhere;
+      font: 0.68rem/1.4 var(--mono);
+    }
+
+    .alert {
+      display: none;
+      margin-top: 16px;
+      padding: 10px;
+      color: var(--danger);
+      border: 1px solid currentColor;
+      font-size: 0.78rem;
+    }
+
+    .alert.visible {
+      display: block;
+    }
+
+    .paused {
+      display: none;
+      margin-top: 12px;
+      color: var(--muted);
+      font: 0.67rem/1.4 var(--mono);
+    }
+
+    .paused.visible {
+      display: block;
+    }
+
+    .visually-hidden {
+      position: absolute !important;
+      width: 1px !important;
+      height: 1px !important;
+      padding: 0 !important;
+      margin: -1px !important;
+      overflow: hidden !important;
+      clip: rect(0, 0, 0, 0) !important;
+      white-space: nowrap !important;
+      border: 0 !important;
+    }
+
+    @media (max-width: 1160px) and (min-width: 768px) {
+      .workspace {
+        grid-template-columns: minmax(230px, 0.68fr) minmax(0, 1.32fr);
+        grid-template-areas:
+          "request output"
+          "evidence output";
+      }
+
+      .evidence-panel {
+        margin-top: 10px;
+      }
+    }
+
+    @media (max-width: 767px) {
+      .shell {
+        padding-top: 16px;
+      }
+
+      .masthead {
+        grid-template-columns: 1fr;
+        gap: 16px;
+      }
+
+      h1 {
+        font-size: clamp(2.25rem, 14vw, 4.2rem);
+      }
+
+      .network-stamp {
+        width: max-content;
+      }
+
+      .workspace {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas:
+          "request"
+          "output"
+          "evidence";
+        gap: 34px;
+      }
+
+      .form-row {
+        grid-template-columns: 1fr;
+      }
+
+      .stage {
+        width: 100%;
+      }
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .signal {
+        animation: signal-pulse 2.8s steps(2, end) infinite;
+      }
+
+      .submit-button,
+      .request-button {
+        transition: filter 120ms ease, background-color 120ms ease;
+      }
+
+      @keyframes signal-pulse {
+        0%, 76% { opacity: 1; }
+        77%, 100% { opacity: 0.38; }
+      }
+    }
+  </style>
+  <style>
+    /* Keryx Labs visual system: local, dependency-free adaptation. */
+    :root {
+      --kx-bg: #070a08;
+      --kx-panel: #0c110d;
+      --kx-panel-raised: #101711;
+      --kx-green-bright: #30ff67;
+      --kx-green: #00e533;
+      --kx-green-soft: #4ecb6a;
+      --kx-sage: #82c791;
+      --kx-sage-dim: #64806c;
+      --kx-ink: #b9f0c5;
+      --kx-line: #1c2a20;
+      --kx-line-hover: #2f4a37;
+      --kx-danger: #ff6b6b;
+      color-scheme: dark;
+    }
+
+    * { box-sizing: border-box; }
+
+    html {
+      min-width: 320px;
+      background: var(--kx-bg);
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--kx-sage);
+      background:
+        radial-gradient(ellipse 70% 42% at 50% -8%, rgba(0, 229, 51, 0.11), transparent 72%),
+        linear-gradient(rgba(0, 229, 51, 0.035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 229, 51, 0.035) 1px, transparent 1px),
+        var(--kx-bg);
+      background-size: auto, 56px 56px, 56px 56px, auto;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 15px;
+      line-height: 1.55;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      background: linear-gradient(180deg, transparent 0 72%, rgba(7, 10, 8, 0.86) 100%);
+    }
+
+    button, input, textarea, select, output {
+      font: inherit;
+    }
+
+    button, select { cursor: pointer; }
+
+    ::selection {
+      color: #031006;
+      background: var(--kx-green-bright);
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--kx-green-bright);
+      outline-offset: 3px;
+    }
+
+    .shell {
+      width: min(1480px, 100%);
+      margin: 0 auto;
+      padding: 0 28px 48px;
+    }
+
+    .masthead {
+      min-height: 164px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 40px;
+      padding: 42px 0 30px;
+      border-bottom: 1px solid var(--kx-line);
+    }
+
+    .brand-line,
+    .index,
+    .network-stamp,
+    label,
+    legend,
+    .state-code,
+    .timeline-name,
+    .facts dt,
+    .field-note,
+    .form-status,
+    .notice {
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    }
+
+    .brand-line {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 17px;
+      color: var(--kx-green-soft);
+      font-size: 0.69rem;
+      font-weight: 700;
+      letter-spacing: 0.26em;
+      text-transform: uppercase;
+    }
+
+    .brand-line strong {
+      color: var(--kx-green-bright);
+      font-size: 0.82rem;
+      letter-spacing: 0.18em;
+      text-shadow: 0 0 14px rgba(0, 229, 51, 0.45);
+    }
+
+    .signal {
+      width: 7px;
+      height: 7px;
+      flex: none;
+      border-radius: 50%;
+      background: var(--kx-green);
+      box-shadow: 0 0 0 4px rgba(0, 229, 51, 0.08), 0 0 14px rgba(0, 229, 51, 0.75);
+    }
+
+    .masthead h1 {
+      max-width: 850px;
+      margin: 0;
+      color: var(--kx-ink);
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      font-size: clamp(2.45rem, 5.5vw, 5.7rem);
+      font-weight: 760;
+      line-height: 0.98;
+      letter-spacing: -0.055em;
+    }
+
+    .masthead h1 em {
+      color: var(--kx-green);
+      font-style: normal;
+      text-shadow: 0 0 30px rgba(0, 229, 51, 0.2);
+    }
+
+    .network-stamp {
+      min-width: 208px;
+      padding: 12px 15px;
+      color: var(--kx-sage-dim);
+      border: 1px solid var(--kx-line);
+      background: rgba(12, 17, 13, 0.74);
+      font-size: 0.65rem;
+      letter-spacing: 0.15em;
+      line-height: 1.75;
+      text-transform: uppercase;
+    }
+
+    .network-stamp strong {
+      display: block;
+      color: var(--kx-green-bright);
+      font-size: 0.78rem;
+      letter-spacing: 0.08em;
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(290px, 0.9fr) minmax(420px, 1.35fr) minmax(280px, 0.82fr);
+      align-items: start;
+      gap: 0;
+      margin-top: 28px;
+      border-top: 1px solid var(--kx-line);
+      border-left: 1px solid var(--kx-line);
+      background: rgba(7, 10, 8, 0.56);
+    }
+
+    .panel {
+      min-width: 0;
+      padding: 24px;
+      color: var(--kx-sage);
+      border: 0;
+      border-right: 1px solid var(--kx-line);
+      border-bottom: 1px solid var(--kx-line);
+      border-radius: 0;
+      background: rgba(12, 17, 13, 0.9);
+      box-shadow: none;
+    }
+
+    .panel:hover { border-color: var(--kx-line-hover); }
+
+    .panel-heading {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      margin: 0 0 24px;
+      padding-bottom: 13px;
+      border-bottom: 1px solid var(--kx-line);
+    }
+
+    .panel-heading h2 {
+      margin: 0;
+      color: var(--kx-ink);
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      font-size: 0.98rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+
+    .index {
+      color: var(--kx-sage-dim);
+      font-size: 0.62rem;
+      letter-spacing: 0.17em;
+    }
+
+    .notice {
+      margin: 0 0 22px;
+      padding: 11px 13px;
+      color: var(--kx-sage);
+      border-left: 2px solid var(--kx-green);
+      background: rgba(0, 229, 51, 0.045);
+      font-size: 0.71rem;
+      line-height: 1.55;
+    }
+
+    form, .field { display: grid; gap: 9px; }
+    form { gap: 20px; }
+
+    label, legend {
+      color: var(--kx-sage);
+      font-size: 0.65rem;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+
+    .field-note {
+      float: right;
+      color: var(--kx-sage-dim);
+      font-size: 0.59rem;
+      font-weight: 400;
+      letter-spacing: 0.05em;
+      text-transform: none;
+    }
+
+    textarea, select, .readout {
+      width: 100%;
+      color: var(--kx-ink);
+      border: 1px solid var(--kx-line);
+      border-radius: 0;
+      background: #080d0a;
+      box-shadow: inset 0 1px rgba(255, 255, 255, 0.015);
+    }
+
+    textarea {
+      min-height: 154px;
+      resize: vertical;
+      padding: 14px;
+      line-height: 1.6;
+    }
+
+    textarea::placeholder { color: #405946; }
+
+    textarea:hover, select:hover { border-color: var(--kx-line-hover); }
+    textarea:focus, select:focus { border-color: var(--kx-green-soft); }
+
+    select, .readout {
+      min-height: 45px;
+      padding: 10px 12px;
+    }
+
+    .readout {
+      display: flex;
+      align-items: center;
+      color: var(--kx-sage-dim);
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 0.72rem;
+    }
+
+    .form-row {
+      display: grid;
+      grid-template-columns: 0.8fr 1.2fr;
+      gap: 12px;
+    }
+
+    fieldset {
+      margin: 0;
+      padding: 14px;
+      border: 1px solid var(--kx-line);
+    }
+
+    legend { padding: 0 7px; }
+
+    .fixed-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1px;
+      margin: 0;
+      background: var(--kx-line);
+    }
+
+    .fixed-grid > div {
+      padding: 10px;
+      background: var(--kx-panel);
+    }
+
+    .fixed-grid dt {
+      color: var(--kx-sage-dim);
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 0.57rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .fixed-grid dd {
+      margin: 3px 0 0;
+      color: var(--kx-ink);
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 0.76rem;
+    }
+
+    .submit-button {
+      min-height: 48px;
+      padding: 12px 18px;
+      color: #041008;
+      border: 1px solid var(--kx-green);
+      border-radius: 0;
+      background: var(--kx-green);
+      box-shadow: 0 0 20px rgba(0, 229, 51, 0.12);
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 0.72rem;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      transition: background 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+    }
+
+    .submit-button::after { content: "  →"; }
+    .submit-button:hover { background: var(--kx-green-bright); box-shadow: 0 0 28px rgba(0, 229, 51, 0.23); }
+    .submit-button:active { transform: translateY(1px); }
+    .submit-button:disabled { cursor: wait; opacity: 0.48; }
+
+    .form-status {
+      min-height: 1.4em;
+      margin: -9px 0 0;
+      color: var(--kx-sage-dim);
+      font-size: 0.67rem;
+    }
+
+    .history {
+      margin-top: 27px;
+      padding-top: 21px;
+      border-top: 1px solid var(--kx-line);
+    }
+
+    .history h3 {
+      margin: 0 0 12px;
+      color: var(--kx-sage-dim);
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 0.63rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+
+    .request-list {
+      display: grid;
+      gap: 5px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .request-list button {
+      width: 100%;
+      padding: 10px 11px;
+      overflow: hidden;
+      color: var(--kx-sage);
+      border: 1px solid var(--kx-line);
+      border-radius: 0;
+      background: #080d0a;
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 0.67rem;
+      text-align: left;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .request-list button:hover,
+    .request-list button[aria-current="true"] {
+      color: var(--kx-green-bright);
+      border-color: var(--kx-green-soft);
+      background: rgba(0, 229, 51, 0.055);
+    }
+
+    .output-panel { background: rgba(9, 14, 10, 0.94); }
+
+    .stage {
+      position: relative;
+      aspect-ratio: 1;
+      overflow: hidden;
+      border: 1px solid var(--kx-line);
+      background:
+        linear-gradient(45deg, rgba(0, 229, 51, 0.025) 25%, transparent 25% 75%, rgba(0, 229, 51, 0.025) 75%),
+        #050806;
+      background-size: 20px 20px;
+    }
+
+    .stage::before,
+    .stage::after {
+      content: "";
+      position: absolute;
+      z-index: 3;
+      width: 38px;
+      height: 38px;
+      pointer-events: none;
+    }
+
+    .stage::before { inset: 11px auto auto 11px; border-top: 1px solid var(--kx-green); border-left: 1px solid var(--kx-green); }
+    .stage::after { inset: auto 11px 11px auto; border-right: 1px solid var(--kx-green); border-bottom: 1px solid var(--kx-green); }
+
+    #imageCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      image-rendering: auto;
+    }
+
+    .empty-overlay {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      color: var(--kx-sage-dim);
+      background: rgba(5, 8, 6, 0.84);
+      text-align: center;
+    }
+
+    .empty-overlay strong {
+      display: block;
+      color: var(--kx-ink);
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 0.82rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .empty-overlay span { display: block; margin-top: 8px; font-size: 0.78rem; }
+    .stage.has-image .empty-overlay { display: none; }
+
+    .image-caption {
+      min-height: 68px;
+      margin-top: 12px;
+      padding: 11px 13px;
+      color: var(--kx-sage-dim);
+      border-left: 1px solid var(--kx-line);
+      font-size: 0.75rem;
+    }
+
+    .image-caption strong {
+      color: var(--kx-green-soft);
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 0.59rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+
+    .state-block {
+      margin-bottom: 24px;
+      padding: 14px;
+      border: 1px solid var(--kx-line);
+      background: #080d0a;
+    }
+
+    .state-code {
+      color: var(--kx-green);
+      font-size: 0.6rem;
+      font-weight: 700;
+      letter-spacing: 0.18em;
+    }
+
+    .state-title {
+      margin: 6px 0 4px;
+      color: var(--kx-ink);
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 1.05rem;
+    }
+
+    .state-detail { margin: 0; color: var(--kx-sage-dim); font-size: 0.76rem; }
+
+    .timeline {
+      position: relative;
+      display: grid;
+      gap: 0;
+      margin: 0 0 26px;
+      padding: 0;
+      list-style: none;
+    }
+
+    .timeline li {
+      position: relative;
+      display: grid;
+      grid-template-columns: 16px 1fr;
+      gap: 10px;
+      min-height: 54px;
+      color: var(--kx-sage-dim);
+    }
+
+    .timeline li::after {
+      content: "";
+      position: absolute;
+      top: 15px;
+      bottom: -1px;
+      left: 4px;
+      width: 1px;
+      background: var(--kx-line);
+    }
+
+    .timeline li:last-child::after { display: none; }
+
+    .timeline-marker {
+      position: relative;
+      z-index: 1;
+      width: 9px;
+      height: 9px;
+      margin-top: 4px;
+      border: 1px solid var(--kx-sage-dim);
+      border-radius: 50%;
+      background: var(--kx-panel);
+    }
+
+    .timeline li.done .timeline-marker,
+    .timeline li.active .timeline-marker {
+      border-color: var(--kx-green);
+      background: var(--kx-green);
+      box-shadow: 0 0 10px rgba(0, 229, 51, 0.55);
+    }
+
+    .timeline li.done::after { background: var(--kx-green-soft); }
+    .timeline li.active { color: var(--kx-ink); }
+
+    .timeline-name {
+      display: block;
+      color: inherit;
+      font-size: 0.64rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .timeline-detail { display: block; margin-top: 2px; font-size: 0.72rem; }
+
+    .facts {
+      display: grid;
+      gap: 0;
+      margin: 0;
+      border-top: 1px solid var(--kx-line);
+    }
+
+    .fact {
+      display: grid;
+      grid-template-columns: 84px minmax(0, 1fr);
+      gap: 10px;
+      padding: 9px 0;
+      border-bottom: 1px solid var(--kx-line);
+    }
+
+    .facts dt {
+      color: var(--kx-sage-dim);
+      font-size: 0.57rem;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+    }
+
+    .facts dd {
+      min-width: 0;
+      margin: 0;
+      overflow-wrap: anywhere;
+      color: var(--kx-sage);
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 0.64rem;
+    }
+
+    .alert {
+      display: none;
+      margin-top: 16px;
+      padding: 11px;
+      color: #ffc1c1;
+      border: 1px solid rgba(255, 107, 107, 0.38);
+      background: rgba(255, 107, 107, 0.07);
+      font-size: 0.72rem;
+    }
+
+    .alert.visible { display: block; }
+
+    .paused {
+      display: none;
+      color: var(--kx-sage-dim);
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 0.65rem;
+    }
+
+    .paused.visible { display: block; }
+
+    .visually-hidden {
+      position: absolute !important;
+      width: 1px !important;
+      height: 1px !important;
+      padding: 0 !important;
+      margin: -1px !important;
+      overflow: hidden !important;
+      clip: rect(0, 0, 0, 0) !important;
+      white-space: nowrap !important;
+      border: 0 !important;
+    }
+
+    @media (max-width: 1120px) {
+      .workspace { grid-template-columns: minmax(280px, 0.88fr) minmax(430px, 1.3fr); }
+      .evidence-panel { grid-column: 1 / -1; }
+      .evidence-panel .timeline { grid-template-columns: repeat(5, 1fr); gap: 14px; }
+      .evidence-panel .timeline li { grid-template-columns: 14px 1fr; min-height: auto; }
+      .evidence-panel .timeline li::after { display: none; }
+      .facts { grid-template-columns: 1fr 1fr; }
+      .fact:nth-child(odd) { padding-right: 14px; }
+      .fact:nth-child(even) { padding-left: 14px; border-left: 1px solid var(--kx-line); }
+    }
+
+    @media (max-width: 760px) {
+      .shell { padding: 0 16px 32px; }
+      .masthead { min-height: 0; align-items: flex-start; flex-direction: column; padding: 30px 0 23px; }
+      .masthead h1 { font-size: clamp(2.25rem, 12vw, 4rem); }
+      .network-stamp { width: 100%; }
+      .workspace { grid-template-columns: 1fr; margin-top: 18px; }
+      .evidence-panel { grid-column: auto; }
+      .panel { padding: 19px; }
+      .output-panel { grid-row: 1; }
+      .request-panel { grid-row: 2; }
+      .evidence-panel { grid-row: 3; }
+      .evidence-panel .timeline { grid-template-columns: 1fr; gap: 0; }
+      .evidence-panel .timeline li { min-height: 48px; }
+      .evidence-panel .timeline li::after { display: block; }
+      .facts { grid-template-columns: 1fr; }
+      .fact:nth-child(odd), .fact:nth-child(even) { padding: 9px 0; border-left: 0; }
+      .form-row { grid-template-columns: 1fr; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="masthead">
+      <div>
+        <div class="brand-line"><span class="signal" aria-hidden="true"></span><strong>KERYX</strong><span>// image console</span></div>
+        <h1>Fund the request.<br><em>Read the chain.</em></h1>
+      </div>
+      <div class="network-stamp" aria-label="Network boundary">
+        Network boundary
+        <strong>Loopback devnet</strong>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="panel request-panel" aria-labelledby="request-heading">
+        <div class="panel-heading">
+          <h2 id="request-heading">Request</h2>
+          <span class="index">01 / INPUT</span>
+        </div>
+
+        <p class="notice">The prompt is public on this devnet. Do not enter private or sensitive text.</p>
+
+        <form id="requestForm">
+          <div class="field">
+            <label for="prompt">Public prompt <span class="field-note" id="promptCount">0 / 4044 bytes</span></label>
+            <textarea id="prompt" name="prompt" maxlength="4044" required aria-describedby="promptHelp" placeholder="Describe one image"></textarea>
+            <span id="promptHelp" class="visually-hidden">This prompt is written to the local devnet and may be visible to other devnet participants.</span>
+          </div>
+
+          <div class="form-row">
+            <div class="field">
+              <label for="count">Image count</label>
+              <select id="count" name="count">
+                <option value="1">1 image</option>
+                <option value="2">2 images</option>
+                <option value="3">3 images</option>
+                <option value="4">4 images</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="paymentValue">Payment</label>
+              <output id="paymentValue" class="readout">Set by local backend</output>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="quality">Quality <output id="qualityValue" class="field-note">Balanced / 20 steps</output></label>
+            <div class="quality-control">
+              <input id="quality" name="quality" type="range" min="0" max="3" step="1" value="1" aria-describedby="qualityHelp">
+              <div class="quality-scale" aria-hidden="true"><span>Standard</span><span>Balanced</span><span>Detailed</span><span>Max</span></div>
+              <p id="qualityHelp" class="quality-guide">20 steps is the safest default. More steps refine detail but cannot repair anatomy or prompt-complexity failures.</p>
+            </div>
+          </div>
+
+          <fieldset>
+            <legend>Generation contract</legend>
+            <dl class="fixed-grid">
+              <div><dt>Model</dt><dd>SD 1.5</dd></div>
+              <div><dt>Frame</dt><dd>512 x 512</dd></div>
+              <div><dt>Steps</dt><dd id="contractSteps">20 / Balanced</dd></div>
+              <div><dt>Seed</dt><dd>From request TX</dd></div>
+            </dl>
+          </fieldset>
+
+          <button id="submitButton" class="submit-button" type="submit">Submit funded request</button>
+          <p id="formStatus" class="form-status" role="status" aria-live="polite"></p>
+        </form>
+
+        <nav class="history" aria-labelledby="history-heading">
+          <h3 id="history-heading">Tracked requests</h3>
+          <ul id="requestList" class="request-list" aria-label="Tracked request transactions"></ul>
+          <p id="historyEmpty" class="form-status">No saved request IDs.</p>
+        </nav>
+      </section>
+
+      <section class="panel output-panel" aria-labelledby="output-heading">
+        <div class="panel-heading">
+          <h2 id="output-heading">Committed output</h2>
+          <span class="index">02 / P6 512</span>
+        </div>
+
+        <figure style="margin: 0">
+          <div id="stage" class="stage">
+            <canvas id="imageCanvas" width="512" height="512" tabindex="0" aria-label="Generated image canvas"></canvas>
+            <div id="emptyOverlay" class="empty-overlay">
+              <div>
+                <strong>No committed image</strong>
+                <span>Submit a request or select a saved transaction.</span>
+              </div>
+            </div>
+          </div>
+          <figcaption id="imageCaption" class="image-caption"><strong>Prompt</strong><br><span id="captionText">Nothing selected.</span></figcaption>
+          <button id="downloadButton" class="download-button" type="button" disabled>Download PNG</button>
+        </figure>
+      </section>
+
+      <aside class="panel evidence-panel" aria-labelledby="evidence-heading">
+        <div class="panel-heading">
+          <h2 id="evidence-heading">Chain record</h2>
+          <span class="index">03 / CANON</span>
+        </div>
+
+        <div class="state-block" role="status" aria-live="polite" aria-atomic="true">
+          <span id="stateCode" class="state-code">EMPTY</span>
+          <h3 id="stateTitle" class="state-title">Ready</h3>
+          <p id="stateDetail" class="state-detail">No request is selected.</p>
+        </div>
+
+        <ol class="timeline" aria-label="Canonical request lifecycle">
+          <li data-stage="0">
+            <span class="timeline-marker" aria-hidden="true"></span>
+            <span><span class="timeline-name">Request</span><span id="requestStage" class="timeline-detail">Not submitted</span></span>
+          </li>
+          <li data-stage="1">
+            <span class="timeline-marker" aria-hidden="true"></span>
+            <span><span class="timeline-name">Claim</span><span id="claimStage" class="timeline-detail">No canonical claim</span></span>
+          </li>
+          <li data-stage="2">
+            <span class="timeline-marker" aria-hidden="true"></span>
+            <span><span class="timeline-name">Lease</span><span id="leaseStage" class="timeline-detail">No active lease</span></span>
+          </li>
+          <li data-stage="3">
+            <span class="timeline-marker" aria-hidden="true"></span>
+            <span><span class="timeline-name">Response</span><span id="responseStage" class="timeline-detail">No payable response</span></span>
+          </li>
+          <li data-stage="4">
+            <span class="timeline-marker" aria-hidden="true"></span>
+            <span><span class="timeline-name">Result</span><span id="resultStage" class="timeline-detail">No committed CID</span></span>
+          </li>
+        </ol>
+
+        <dl class="facts">
+          <div class="fact"><dt>Request TX</dt><dd id="requestTx">None</dd></div>
+          <div class="fact"><dt>Seed</dt><dd id="seed">Pending transaction ID</dd></div>
+          <div class="fact"><dt>Quality</dt><dd id="requestQuality">20 steps / Balanced</dd></div>
+          <div class="fact"><dt>Claim TX</dt><dd id="claimTx">None</dd></div>
+          <div class="fact"><dt>Response TX</dt><dd id="responseTx">None</dd></div>
+          <div class="fact"><dt>CID</dt><dd id="cid">None</dd></div>
+        </dl>
+
+        <div id="errorAlert" class="alert" role="alert"></div>
+        <p id="pausedNotice" class="paused">Polling is paused while this tab is hidden.</p>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    "use strict";
+
+    const STORAGE_KEY = "keryx.image.request_ids.v1";
+    const POLL_MS = 2500;
+    const MAX_PROMPT_BYTES = 4044;
+    const QUALITY_LEVELS = [
+      { steps: 12, label: "Standard" },
+      { steps: 20, label: "Balanced" },
+      { steps: 30, label: "Detailed" },
+      { steps: 40, label: "Max" }
+    ];
+    const TERMINAL_STATES = new Set(["refunded", "failed"]);
+    const STATE_COPY = {
+      submitted: ["Submitted", "Transaction submitted", "The backend accepted the funded request."],
+      request_pending: ["Pending", "Waiting for the request", "The transaction is visible but is not canonical yet."],
+      request_confirmed: ["Pending", "Request is canonical", "The request is on the selected chain. No claim is confirmed yet."],
+      claim_pending: ["Pending", "Miner claim seen", "A claim is visible but is not canonical yet."],
+      lease_stabilizing: ["Lease", "Claim is stabilizing", "The selected chain includes a claim. Its lease is not active yet."],
+      lease_active: ["Lease", "Lease is active", "Generation is expected. Exact GPU progress is not available on-chain."],
+      response_pending: ["Response", "Response seen", "A payable response is visible and waiting for confirmation."],
+      response_confirmed: ["Response", "Response is canonical", "The committed result is being checked and retrieved."],
+      image_available: ["Completed", "Image is available", "The canonical CID returned a valid P6 512 x 512 image."],
+      refund_available: ["Refund", "Refund is available", "The request expired before a payable response became canonical."],
+      refunded: ["Refund", "Payment was refunded", "The refund transaction is canonical."],
+      stale: ["Stale", "Request is stale", "The selected chain no longer includes the tracked request state."],
+      failed: ["Error", "Request failed", "The backend could not continue this request."]
+    };
+
+    const elements = {
+      form: document.getElementById("requestForm"),
+      prompt: document.getElementById("prompt"),
+      promptCount: document.getElementById("promptCount"),
+      count: document.getElementById("count"),
+      quality: document.getElementById("quality"),
+      qualityValue: document.getElementById("qualityValue"),
+      contractSteps: document.getElementById("contractSteps"),
+      payment: document.getElementById("paymentValue"),
+      submit: document.getElementById("submitButton"),
+      formStatus: document.getElementById("formStatus"),
+      requestList: document.getElementById("requestList"),
+      historyEmpty: document.getElementById("historyEmpty"),
+      stage: document.getElementById("stage"),
+      canvas: document.getElementById("imageCanvas"),
+      emptyOverlay: document.getElementById("emptyOverlay"),
+      caption: document.getElementById("captionText"),
+      download: document.getElementById("downloadButton"),
+      stateCode: document.getElementById("stateCode"),
+      stateTitle: document.getElementById("stateTitle"),
+      stateDetail: document.getElementById("stateDetail"),
+      requestStage: document.getElementById("requestStage"),
+      claimStage: document.getElementById("claimStage"),
+      leaseStage: document.getElementById("leaseStage"),
+      responseStage: document.getElementById("responseStage"),
+      resultStage: document.getElementById("resultStage"),
+      requestTx: document.getElementById("requestTx"),
+      seed: document.getElementById("seed"),
+      requestQuality: document.getElementById("requestQuality"),
+      claimTx: document.getElementById("claimTx"),
+      responseTx: document.getElementById("responseTx"),
+      cid: document.getElementById("cid"),
+      error: document.getElementById("errorAlert"),
+      paused: document.getElementById("pausedNotice")
+    };
+
+    const app = {
+      requests: new Map(),
+      order: loadRequestIds(),
+      selectedId: null,
+      submitting: false,
+      polling: false,
+      pollTimer: 0,
+      error: "",
+      payment: "Set by local backend"
+    };
+
+    for (const id of app.order) {
+      app.requests.set(id, { request_txid: id, status: "submitted", restoring: true });
+    }
+    app.selectedId = app.order[0] || null;
+
+    function loadRequestIds() {
+      try {
+        const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+        return Array.isArray(value) ? [...new Set(value.filter(item => typeof item === "string" && item.length > 0))] : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function saveRequestIds() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(app.order));
+      } catch {
+        app.error = "This browser could not save the request IDs. Tracking will last until this page closes.";
+      }
+    }
+
+    function text(node, value, fallback = "None") {
+      node.textContent = value === undefined || value === null || value === "" ? fallback : String(value);
+    }
+
+    function shortId(id) {
+      if (!id) return "Pending ID";
+      return id.length > 18 ? `${id.slice(0, 9)}...${id.slice(-7)}` : id;
+    }
+
+    function paymentText(value) {
+      if (!value || typeof value !== "object") return "";
+      if (typeof value.configured_payment === "string") return value.configured_payment;
+      if (typeof value.payment === "string") return value.payment;
+      const reward = value.reward_sompi ?? value.reward;
+      const fee = value.priority_fee_sompi ?? value.priority_fee;
+      if (reward === undefined || reward === null) return "";
+      const rewardText = Number.isFinite(Number(reward)) ? Number(reward).toLocaleString() : String(reward);
+      if (fee === undefined || fee === null) return `${rewardText} sompi reward`;
+      const feeText = Number.isFinite(Number(fee)) ? Number(fee).toLocaleString() : String(fee);
+      return `${rewardText} sompi + ${feeText} fee`;
+    }
+
+    function selectedRequest() {
+      return app.selectedId ? app.requests.get(app.selectedId) : null;
+    }
+
+    function upsertRequest(value, prompt) {
+      const incoming = typeof value === "string" ? { request_txid: value } : value;
+      if (!incoming || typeof incoming !== "object" || typeof incoming.request_txid !== "string" || !incoming.request_txid) {
+        throw new Error("The backend response did not include a request_txid.");
+      }
+      const id = incoming.request_txid;
+      const previous = app.requests.get(id) || {};
+      const next = { ...previous, ...incoming, restoring: false };
+      if (prompt && !next.prompt) next.prompt = prompt;
+      if (!next.status) next.status = "submitted";
+      app.requests.set(id, next);
+      app.order = [id, ...app.order.filter(item => item !== id)];
+      return next;
+    }
+
+    function responseRequests(payload) {
+      if (Array.isArray(payload)) return payload;
+      if (payload && Array.isArray(payload.requests)) return payload.requests;
+      if (payload && Array.isArray(payload.request_txids)) return payload.request_txids;
+      if (payload && payload.request_txid) return [payload];
+      return [];
+    }
+
+    async function requestJson(url, options) {
+      const response = await fetch(url, options);
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch {
+        if (response.ok) throw new Error("The backend returned invalid JSON.");
+      }
+      if (!response.ok) {
+        const message = payload && (payload.error || payload.message);
+        const error = new Error(message || `Request failed with HTTP ${response.status}.`);
+        error.status = response.status;
+        throw error;
+      }
+      return payload;
+    }
+
+    function renderHistory() {
+      elements.requestList.replaceChildren();
+      elements.historyEmpty.hidden = app.order.length > 0;
+
+      for (const id of app.order) {
+        const request = app.requests.get(id) || { request_txid: id, status: "submitted" };
+        const item = document.createElement("li");
+        const button = document.createElement("button");
+        const mark = document.createElement("span");
+        const body = document.createElement("span");
+        const idLine = document.createElement("span");
+        const stateLine = document.createElement("span");
+
+        button.type = "button";
+        button.className = "request-button";
+        button.dataset.requestId = id;
+        button.setAttribute("aria-current", String(id === app.selectedId));
+        button.setAttribute("aria-label", `Select request ${id}`);
+        mark.className = `request-mark${request.status === "image_available" ? " complete" : ""}`;
+        mark.setAttribute("aria-hidden", "true");
+        idLine.className = "request-id";
+        stateLine.className = "request-state";
+        text(idLine, shortId(id));
+        text(stateLine, (request.status || "submitted").replaceAll("_", " "));
+
+        body.append(idLine, stateLine);
+        button.append(mark, body);
+        button.addEventListener("click", () => {
+          app.selectedId = id;
+          app.error = "";
+          render();
+          const current = app.requests.get(id);
+          if (current && current.status === "image_available" && !current.imageData) loadResult(current);
+        });
+        item.append(button);
+        elements.requestList.append(item);
+      }
+    }
+
+    function stageIndex(status) {
+      const indexes = {
+        submitted: 0,
+        request_pending: 0,
+        request_confirmed: 1,
+        claim_pending: 1,
+        lease_stabilizing: 2,
+        lease_active: 2,
+        response_pending: 3,
+        response_confirmed: 4,
+        image_available: 5,
+        refund_available: 4,
+        refunded: 5,
+        stale: 0,
+        failed: 0
+      };
+      return indexes[status] ?? 0;
+    }
+
+    function renderTimeline(request) {
+      const status = request ? request.status : "";
+      const activeIndex = stageIndex(status);
+      const completed = status === "image_available" || status === "refunded";
+      document.querySelectorAll(".timeline li").forEach((item, index) => {
+        item.classList.toggle("done", completed || index < activeIndex);
+        item.classList.toggle("active", !completed && index === activeIndex && Boolean(request));
+      });
+
+      text(elements.requestStage,
+        !request ? "Not submitted" :
+        ["submitted", "request_pending"].includes(status) ? "Waiting for canonical inclusion" :
+        status === "stale" ? "Missing from selected chain" : "Canonical request");
+      text(elements.claimStage,
+        request && request.claim_txid ? shortId(request.claim_txid) :
+        ["claim_pending", "lease_stabilizing", "lease_active", "response_pending", "response_confirmed", "image_available"].includes(status) ? "Claim observed" : "No canonical claim");
+      text(elements.leaseStage,
+        status === "lease_stabilizing" ? "Waiting for stable eligibility" :
+        ["lease_active", "response_pending", "response_confirmed", "image_available"].includes(status) ? "Active lease confirmed" : "No active lease");
+      text(elements.responseStage,
+        status === "response_pending" ? "Waiting for confirmation" :
+        ["response_confirmed", "image_available"].includes(status) ? "Canonical payable response" : "No payable response");
+      text(elements.resultStage,
+        status === "image_available" ? "CID and PPM validated" :
+        status === "refund_available" ? "Refund available" :
+        status === "refunded" ? "Canonical refund" : "No committed CID");
+    }
+
+    function clearCanvas() {
+      const context = elements.canvas.getContext("2d");
+      context.clearRect(0, 0, 512, 512);
+      elements.stage.classList.remove("has-image");
+    }
+
+    function renderCanvas(request) {
+      if (!request || !request.imageData) {
+        clearCanvas();
+        const message = !request ? "Submit a request or select a saved transaction." :
+          request.imageLoading ? "Fetching and checking the committed PPM." :
+          request.status === "refund_available" ? "This request ended without an image." :
+          request.status === "refunded" ? "Payment returned. No image was committed." :
+          request.status === "stale" ? "Waiting for canonical request data." :
+          request.status === "failed" ? "The request did not complete." :
+          "Waiting for a canonical response and committed CID.";
+        elements.emptyOverlay.querySelector("strong").textContent = request ? "No committed image" : "No committed image";
+        elements.emptyOverlay.querySelector("span").textContent = message;
+        return;
+      }
+
+      const context = elements.canvas.getContext("2d", { alpha: false });
+      const image = context.createImageData(512, 512);
+      const source = request.imageData;
+      for (let sourceIndex = 0, targetIndex = 0; sourceIndex < source.length; sourceIndex += 3, targetIndex += 4) {
+        image.data[targetIndex] = source[sourceIndex];
+        image.data[targetIndex + 1] = source[sourceIndex + 1];
+        image.data[targetIndex + 2] = source[sourceIndex + 2];
+        image.data[targetIndex + 3] = 255;
+      }
+      context.putImageData(image, 0, 0);
+      elements.stage.classList.add("has-image");
+    }
+
+    function renderEvidence(request) {
+      if (!request) {
+        text(elements.stateCode, "EMPTY");
+        text(elements.stateTitle, "Ready");
+        text(elements.stateDetail, "No request is selected.");
+      } else if (request.restoring) {
+        text(elements.stateCode, "PENDING");
+        text(elements.stateTitle, "Restoring request");
+        text(elements.stateDetail, "Reading the latest canonical state from the local backend.");
+      } else {
+        const copy = STATE_COPY[request.status] || ["Pending", "Status received", "The backend returned a lifecycle value this page does not recognize."];
+        text(elements.stateCode, copy[0]);
+        text(elements.stateTitle, copy[1]);
+        text(elements.stateDetail, request.message || copy[2]);
+      }
+
+      renderTimeline(request);
+      text(elements.requestTx, request && request.request_txid);
+      text(elements.seed, request && (request.seed ?? request.derived_seed), "Pending transaction ID");
+      const requestQuality = QUALITY_LEVELS.find(level => level.steps === Number(request && request.quality_steps));
+      text(elements.requestQuality, requestQuality
+        ? `${requestQuality.steps} steps / ${requestQuality.label}`
+        : "Legacy / unrecorded");
+      text(elements.claimTx, request && request.claim_txid);
+      text(elements.responseTx, request && request.response_txid);
+      text(elements.cid, request && request.cid);
+
+      const error = app.error || (request && (request.resultError || request.networkError || (request.status === "failed" && request.error))) || "";
+      text(elements.error, error, "");
+      elements.error.classList.toggle("visible", Boolean(error));
+      elements.paused.classList.toggle("visible", document.hidden && app.order.some(id => !TERMINAL_STATES.has((app.requests.get(id) || {}).status)));
+    }
+
+    function render() {
+      const request = selectedRequest();
+      elements.submit.disabled = app.submitting;
+      elements.prompt.disabled = app.submitting;
+      elements.count.disabled = app.submitting;
+      elements.quality.disabled = app.submitting;
+      elements.download.disabled = !request || !request.imageData;
+      text(elements.submit, app.submitting ? "Submitting transactions" : "Submit funded request");
+      text(elements.formStatus, app.submitting ? "Funding each request in sequence." : "", "");
+      text(elements.payment, paymentText(request) || app.payment);
+      text(elements.caption, request && request.prompt, request ? "Prompt will appear when the backend returns it." : "Nothing selected.");
+      renderHistory();
+      renderCanvas(request);
+      renderEvidence(request);
+    }
+
+    function parseP6(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let offset = 0;
+      const isSpace = value => value === 9 || value === 10 || value === 11 || value === 12 || value === 13 || value === 32;
+
+      function skipSpaceAndComments() {
+        while (offset < bytes.length) {
+          if (isSpace(bytes[offset])) {
+            offset += 1;
+            continue;
+          }
+          if (bytes[offset] === 35) {
+            while (offset < bytes.length && bytes[offset] !== 10 && bytes[offset] !== 13) offset += 1;
+            continue;
+          }
+          break;
+        }
+      }
+
+      function token() {
+        skipSpaceAndComments();
+        const start = offset;
+        while (offset < bytes.length && !isSpace(bytes[offset]) && bytes[offset] !== 35) offset += 1;
+        if (start === offset) throw new Error("The PPM header is incomplete.");
+        return String.fromCharCode(...bytes.subarray(start, offset));
+      }
+
+      const magic = token();
+      const width = Number(token());
+      const height = Number(token());
+      const maximum = Number(token());
+      if (magic !== "P6" || width !== 512 || height !== 512 || maximum !== 255) {
+        throw new Error("The result is not an exact P6 512 x 512 PPM with max value 255.");
+      }
+      if (!isSpace(bytes[offset])) throw new Error("The PPM header has no raster separator.");
+      if (bytes[offset] === 13 && bytes[offset + 1] === 10) offset += 2;
+      else offset += 1;
+
+      const expected = 512 * 512 * 3;
+      if (bytes.length - offset !== expected) {
+        throw new Error(`The PPM raster has ${bytes.length - offset} bytes. Expected ${expected}.`);
+      }
+      return bytes.slice(offset);
+    }
+
+    async function loadResult(request) {
+      if (request.imageLoading || request.imageData || request.status !== "image_available") return;
+      request.imageLoading = true;
+      request.resultError = "";
+      render();
+      try {
+        const response = await fetch(`/api/requests/${encodeURIComponent(request.request_txid)}/result`, {
+          headers: { Accept: "image/x-portable-pixmap, application/octet-stream" }
+        });
+        if (!response.ok) throw new Error(`Image fetch failed with HTTP ${response.status}.`);
+        request.imageData = parseP6(await response.arrayBuffer());
+      } catch (error) {
+        request.resultError = error instanceof Error ? error.message : "The committed image could not be read.";
+      } finally {
+        request.imageLoading = false;
+        render();
+      }
+    }
+
+    function downloadSelectedImage() {
+      const request = selectedRequest();
+      if (!request || !request.imageData) return;
+      elements.canvas.toBlob(blob => {
+        if (!blob) {
+          app.error = "The generated image could not be encoded as PNG.";
+          render();
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `keryx-${request.request_txid}.png`;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+      }, "image/png");
+    }
+
+    async function refreshRequest(id) {
+      const current = app.requests.get(id);
+      try {
+        const payload = await requestJson(`/api/requests/${encodeURIComponent(id)}`, {
+          headers: { Accept: "application/json" },
+          cache: "no-store"
+        });
+        if (!payload || payload.request_txid !== id) throw new Error("The backend returned a different request_txid.");
+        const next = upsertRequest(payload);
+        next.networkError = "";
+        if (next.status === "image_available") loadResult(next);
+      } catch (error) {
+        if (error && error.status === 404) {
+          app.requests.delete(id);
+          app.order = app.order.filter(requestId => requestId !== id);
+          if (app.selectedId === id) app.selectedId = app.order[0] || null;
+          saveRequestIds();
+          render();
+          return;
+        }
+        if (current) {
+          current.restoring = false;
+          current.networkError = error instanceof Error ? error.message : "The request status could not be refreshed.";
+        }
+      }
+    }
+
+    async function refreshTracked(force = false) {
+      if (app.polling || (document.hidden && !force)) return;
+      const ids = app.order.filter(id => {
+        const request = app.requests.get(id) || {};
+        return !TERMINAL_STATES.has(request.status) && !(request.status === "image_available" && request.imageData);
+      });
+      if (!ids.length) return;
+      app.polling = true;
+      await Promise.all(ids.map(refreshRequest));
+      app.polling = false;
+      saveRequestIds();
+      render();
+    }
+
+    function schedulePoll() {
+      window.clearTimeout(app.pollTimer);
+      if (document.hidden) return;
+      const hasActive = app.order.some(id => {
+        const request = app.requests.get(id) || {};
+        return !TERMINAL_STATES.has(request.status) && !(request.status === "image_available" && request.imageData);
+      });
+      if (!hasActive) return;
+      app.pollTimer = window.setTimeout(async () => {
+        await refreshTracked();
+        schedulePoll();
+      }, POLL_MS);
+    }
+
+    elements.form.addEventListener("submit", async event => {
+      event.preventDefault();
+      app.error = "";
+      const prompt = elements.prompt.value.trim();
+      const promptBytes = new TextEncoder().encode(prompt).length;
+      const count = Number(elements.count.value);
+      const quality = QUALITY_LEVELS[Number(elements.quality.value)] || QUALITY_LEVELS[1];
+      if (!prompt) {
+        app.error = "Enter a public prompt before submitting.";
+        elements.prompt.focus();
+        render();
+        return;
+      }
+      if (promptBytes > MAX_PROMPT_BYTES) {
+        app.error = `The prompt is ${promptBytes} bytes. The request limit is ${MAX_PROMPT_BYTES}.`;
+        elements.prompt.focus();
+        render();
+        return;
+      }
+      if (!Number.isInteger(count) || count < 1 || count > 4) {
+        app.error = "Image count must be between 1 and 4.";
+        render();
+        return;
+      }
+
+      app.submitting = true;
+      render();
+      try {
+        const payload = await requestJson("/api/requests", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ prompt, count, quality_steps: quality.steps })
+        });
+        const requests = responseRequests(payload);
+        if (!requests.length) throw new Error("The backend did not return a funded request ID.");
+        for (const request of requests) upsertRequest(request, prompt);
+        app.payment = paymentText(payload) || app.payment;
+        if (requests.length !== count) {
+          app.error = payload.error || `Only ${requests.length} of ${count} funded requests were accepted. Accepted requests remain tracked.`;
+        }
+        app.selectedId = app.order[0];
+        saveRequestIds();
+        elements.prompt.value = "";
+        updatePromptCount();
+      } catch (error) {
+        app.error = error instanceof Error ? error.message : "The request could not be submitted.";
+      } finally {
+        app.submitting = false;
+        render();
+        await refreshTracked(true);
+        schedulePoll();
+      }
+    });
+
+    function updatePromptCount() {
+      const bytes = new TextEncoder().encode(elements.prompt.value).length;
+      text(elements.promptCount, `${bytes} / ${MAX_PROMPT_BYTES} bytes`);
+    }
+
+    elements.prompt.addEventListener("input", updatePromptCount);
+
+    function updateQuality() {
+      const quality = QUALITY_LEVELS[Number(elements.quality.value)] || QUALITY_LEVELS[1];
+      text(elements.qualityValue, `${quality.label} / ${quality.steps} steps`);
+      text(elements.contractSteps, `${quality.steps} / ${quality.label}`);
+    }
+
+    elements.quality.addEventListener("input", updateQuality);
+    elements.download.addEventListener("click", downloadSelectedImage);
+    updateQuality();
+
+    elements.requestList.addEventListener("keydown", event => {
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      const buttons = [...elements.requestList.querySelectorAll("button")];
+      if (!buttons.length) return;
+      const current = buttons.indexOf(document.activeElement);
+      let next = current;
+      if (event.key === "ArrowDown") next = Math.min(buttons.length - 1, current + 1);
+      if (event.key === "ArrowUp") next = Math.max(0, current - 1);
+      if (event.key === "Home") next = 0;
+      if (event.key === "End") next = buttons.length - 1;
+      event.preventDefault();
+      buttons[next].focus();
+      buttons[next].click();
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      window.clearTimeout(app.pollTimer);
+      render();
+      if (!document.hidden) {
+        refreshTracked(true).finally(schedulePoll);
+      }
+    });
+
+    render();
+    refreshTracked(true).finally(schedulePoll);
+  </script>
+</body>
+</html>
